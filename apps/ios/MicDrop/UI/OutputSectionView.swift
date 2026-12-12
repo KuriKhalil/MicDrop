@@ -42,6 +42,7 @@ struct OutputSectionView: View {
                 .frame(height: Theme.minimumTouchTarget)
                 .disabled(!render.volumeEnabled)
                 .accessibilityLabel(Strings.playbackVolume)
+                .onAppear { model.derive() }
             // 6. System output picker (D042 enable rule; pinned, headset and idle-pin captions).
             HStack(spacing: 12) {
                 Text(Strings.routePickerRow)

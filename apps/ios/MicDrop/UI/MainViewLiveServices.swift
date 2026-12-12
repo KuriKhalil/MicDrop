@@ -226,20 +226,30 @@ extension MainViewDependencies {
 
     // MARK: Volume
 
-    /// `AVAudioSession.outputVolume` (0…1) as a percentage, updated by KVO. The slider itself is `MPVolumeView`
-    /// (`SystemVolumeView`); iOS apps cannot set the system volume otherwise.
+    /// Read the current volume on each render, including after activation or a route change.
+    /// KVO requests a redraw. A queued notification can already be stale when the main actor handles it.
     @MainActor
     final class SystemVolumeMonitor: VolumeReading {
-        private(set) var percent: Int?
+        private let readVolume: () -> Float
+        // Suppress notifications for a percentage the screen has already read.
+        private var lastRead: Int?
+        var percent: Int? {
+            let current = Self.percent(readVolume())
+            lastRead = current
+            return current
+        }
         var onChange: (() -> Void)?
         private var observation: NSKeyValueObservation?
 
-        init(session: AVAudioSession = AVAudioSession.sharedInstance()) {
-            percent = SystemVolumeMonitor.percent(session.outputVolume)
-            observation = session.observe(\.outputVolume, options: [.new]) { [weak self] session, _ in
-                let value = session.outputVolume
+        init(readVolume: @escaping () -> Float) {
+            self.readVolume = readVolume
+        }
+
+        convenience init(session: AVAudioSession = AVAudioSession.sharedInstance()) {
+            self.init(readVolume: { session.outputVolume })
+            observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, _ in
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.update(value) }
+                    MainActor.assumeIsolated { self?.volumeDidChange() }
                 }
             }
         }
@@ -249,10 +259,8 @@ extension MainViewDependencies {
             Int((volume * 100).rounded())
         }
 
-        private func update(_ volume: Float) {
-            let next = SystemVolumeMonitor.percent(volume)
-            guard next != percent else { return }
-            percent = next
+        func volumeDidChange() {
+            guard Self.percent(readVolume()) != lastRead else { return }
             onChange?()
         }
     }
