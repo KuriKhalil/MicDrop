@@ -54,6 +54,11 @@ func TestWindowsStartInsideWorkArea(t *testing.T) {
 		{"taller than the work area", rect{195, 195, 1515, 1245}, rect{0, 0, 1920, 1008}, 195, 0},
 		{"past the right edge", rect{1000, 40, 1880, 744}, rect{0, 0, 1366, 768}, 486, 40},
 		{"wider than a screen left of the main one", rect{-200, 50, 1120, 800}, rect{-1280, 0, 0, 984}, -1280, 50},
+		// The work area does not have to start at the screen's top left corner.
+		{"taskbar on the left", rect{0, 100, 880, 850}, rect{48, 0, 1920, 1080}, 48, 100},
+		{"taskbar at the top", rect{100, 0, 980, 750}, rect{0, 48, 1920, 1080}, 100, 48},
+		{"above and left of a screen left of the main one", rect{-1930, -20, -1050, 730}, rect{-1920, 0, 0, 1040}, -1920, 0},
+		{"larger than the work area and above it", rect{-200, -200, 800, 600}, rect{0, 0, 720, 672}, 0, 0},
 	} {
 		if x, y := startInside(c.frame, c.work); x != c.x || y != c.y {
 			t.Errorf("%s: start at %d,%d, want %d,%d", c.name, x, y, c.x, c.y)

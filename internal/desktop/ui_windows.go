@@ -580,16 +580,12 @@ func windowWorkArea(hwnd uintptr) (rect, bool) {
 	return info.Work, ok != 0
 }
 
-// startInside returns where a window with this frame should start so that it
-// ends inside work: moved up and left as far as its size allows.
+// startInside returns where a window with this frame should start: inside work
+// when it fits, and at work's top and left when it does not, so that the title
+// bar stays reachable.
 func startInside(frame, work rect) (x, y int32) {
-	x, y = frame.Left, frame.Top
-	if frame.Right > work.Right {
-		x = max(work.Left, work.Right-(frame.Right-frame.Left))
-	}
-	if frame.Bottom > work.Bottom {
-		y = max(work.Top, work.Bottom-(frame.Bottom-frame.Top))
-	}
+	x = max(work.Left, min(frame.Left, work.Right-(frame.Right-frame.Left)))
+	y = max(work.Top, min(frame.Top, work.Bottom-(frame.Bottom-frame.Top)))
 	return x, y
 }
 
