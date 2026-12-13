@@ -243,8 +243,12 @@ func runWindow(backend Backend, directory string, background bool, className str
 	message, _, _ := registerMessage.Call(uintptr(unsafe.Pointer(taskbarMsg)))
 	runtime.KeepAlive(taskbarMsg)
 	u.taskbarMessage = uint32(message)
-	var work rect
-	systemParameters.Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
+	// Size for the screen the window starts on, whose scale u.dpi holds. That
+	// is not always the main screen, the only one SPI_GETWORKAREA describes.
+	work, ok := windowWorkArea(hwnd)
+	if !ok {
+		systemParameters.Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
+	}
 	width, height := u.scale(880), u.scale(750)
 	if work.Right > work.Left {
 		width = min(width, int(work.Right-work.Left)-24)

@@ -129,13 +129,23 @@ func TestWindowsDesktopControls(t *testing.T) {
 			t.Error("desktop Exit did not finish cleanup")
 		}
 	}()
-	// The window starts inside the work area, as far as its size allows.
+	// The window starts inside the work area of its own screen, as far as its
+	// size allows, and sized for that screen down to the minimum window size.
 	var frame rect
 	user32.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&frame)))
-	if work, ok := windowWorkArea(hwnd); !ok {
+	work, ok := windowWorkArea(hwnd)
+	if !ok {
 		t.Fatal("no work area for the test window")
-	} else if x, y := startInside(frame, work); x != frame.Left || y != frame.Top {
+	}
+	if x, y := startInside(frame, work); x != frame.Left || y != frame.Top {
 		t.Fatalf("window %+v could start further inside the work area %+v, at %d,%d", frame, work, x, y)
+	}
+	dpi, _, _ := getDPI.Call(hwnd)
+	scaled := func(n int32) int32 { return n * int32(dpi) / 96 }
+	wantWidth := max(scaled(720), min(scaled(880), work.Right-work.Left-24))
+	wantHeight := max(scaled(700), min(scaled(750), work.Bottom-work.Top-24))
+	if frame.Right-frame.Left != wantWidth || frame.Bottom-frame.Top != wantHeight {
+		t.Fatalf("window %+v is not sized for its work area %+v: want %dx%d", frame, work, wantWidth, wantHeight)
 	}
 	child := func(id int) uintptr {
 		h, _, _ := user32.NewProc("GetDlgItem").Call(hwnd, uintptr(id))
