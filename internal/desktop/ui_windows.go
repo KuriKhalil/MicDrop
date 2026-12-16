@@ -81,7 +81,14 @@ const (
 	idUpdateBannerText
 	idUpdateBannerAction
 	idUpdateBannerDismiss
+	idInvitationTitle
 )
+
+// The Phones and phone settings pages need this client height, in 96 DPI
+// units, while the update banner shows: their last row then ends at 598 and the
+// content card 86 above the window's lower edge. A window at its minimum size
+// has about 661.
+const bannerFitHeight = 684
 
 type labelRole int
 
@@ -125,6 +132,7 @@ type desktopWindow struct {
 	controller                          *Controller
 	updates                             *updateManager
 	updateBannerVisible                 bool
+	shortLayout                         bool
 	settings                            Settings
 	directory                           string
 	page, dpi, statusTone               int
@@ -138,6 +146,8 @@ type desktopWindow struct {
 	tray                                bool
 	trayStatus                          string
 	busy, closing, destroyed, modal     bool
+	resumeHost                          *stoppedHost // The running host that an install stopped.
+	updateErr                           error        // That install's failure, until failedUpdate lets it be shown.
 	jobs                                chan uiResult
 	closed                              chan struct{}
 	devices                             []AudioDevice
@@ -522,7 +532,8 @@ func (u *desktopWindow) build() error {
 	add(idPending, "EDIT", "No pending approval.", 0x10000|0x800000|0x200000|4|0x800|0x40, 2, 34, 430, -312, 68)
 	button(idApprove, "&Approve", buttonRolePrimary, 2, 34, 508, 110)
 	button(idReject, "&Reject", buttonRoleDestructive, 2, 156, 508, 110)
-	section("Pairing invitation", 2, -282, 208, 248, 24)
+	add(idInvitationTitle, "STATIC", "Pairing invitation", 0, 2, -282, 208, 248, 24)
+	u.setLabelRole(idInvitationTitle, labelRoleSection)
 	add(idQR, "STATIC", "", 0xD, 2, -282, 236, 248, 248)
 	button(idCopy, "Copy pairing link", buttonRoleDefault, 2, -282, 494, 248)
 	add(idExpiry, "STATIC", "Pairing is closed.", 0, 2, -282, 532, 248, 22)
@@ -619,8 +630,28 @@ func (u *desktopWindow) layout() {
 	if u.updateBannerVisible {
 		offset = updateBannerHeight
 	}
-	for _, c := range u.controls {
+	// A window too short for the banner keeps both pages on the content card:
+	// the pairing status takes the invitation title's row, the approved phones
+	// list gives up the remainder it cannot show (a list box shows whole rows
+	// only) and the controls under it follow, and the phone settings list and
+	// status give up one row.
+	u.shortLayout = u.updateBannerVisible && height < bannerFitHeight
+	title, phones := u.controls[idInvitationTitle], u.controls[idPhoneList]
+	const row = 24 // List rows; see resizeControl.
+	for id, c := range u.controls {
 		x, y, w, h := c.x, c.y, c.w, c.h
+		if u.shortLayout {
+			switch {
+			case id == idExpiry:
+				y = title.y
+			case id == idPhoneList:
+				h -= (h - 2) % row
+			case id == idPhoneSettingsList || id == idPhoneSettingsStatus:
+				h -= row
+			case c.page == phones.page && c.x >= 0 && c.y > phones.y:
+				y -= (phones.h - 2) % row
+			}
+		}
 		if x < 0 {
 			x = width + x
 		}
@@ -634,6 +665,13 @@ func (u *desktopWindow) layout() {
 		}
 		setWindowPos.Call(c.handle, 0, uintptr(u.scale(x)), uintptr(u.scale(y)), uintptr(u.scale(max(w, 1))), uintptr(u.scale(h)), 0x14)
 	}
+	if title.handle != 0 {
+		mode := uintptr(0)
+		if u.page == title.page && !u.shortLayout {
+			mode = 5
+		}
+		showWindow.Call(title.handle, mode)
+	}
 	invalidateRect.Call(u.hwnd, 0, 1)
 }
 
@@ -645,7 +683,7 @@ func windowsTabPaintedLabel(text string) string {
 
 func (u *desktopWindow) selectPage(page int) {
 	u.page = page
-	for _, c := range u.controls {
+	for id, c := range u.controls {
 		mode := uintptr(0)
 		if c.page == -2 {
 			if u.updateBannerVisible {
@@ -653,6 +691,9 @@ func (u *desktopWindow) selectPage(page int) {
 			}
 		} else if c.page < 0 || c.page == page {
 			mode = 5
+		}
+		if id == idInvitationTitle && u.shortLayout {
+			mode = 0 // The pairing status has its row.
 		}
 		showWindow.Call(c.handle, mode)
 	}
@@ -704,12 +745,19 @@ func (u *desktopWindow) save() error {
 	if err != nil {
 		return err
 	}
-	if err = SaveSettings(u.directory, s); err != nil {
+	if err = u.saveSettings(s); err != nil {
 		return err
 	}
+	setText(u.controls[idMessage].handle, "Settings saved.")
+	return nil
+}
+func (u *desktopWindow) saveSettings(s Settings) error {
+	if err := SaveSettings(u.directory, s); err != nil {
+		return err
+	}
+	u.resumeHost = nil // See failedUpdate: a Save or Start is the newer choice.
 	u.settings = s
 	u.updates.SetAutoCheck(s.CheckUpdates)
-	setText(u.controls[idMessage].handle, "Settings saved.")
 	return nil
 }
 func (u *desktopWindow) work(fn func() uiResult) {
@@ -981,9 +1029,54 @@ func (u *desktopWindow) syncUpdate() {
 	if note := u.updates.TakeNotice(); note != nil && u.settings.Notifications {
 		u.notify(*note)
 	}
-	if err := u.updates.TakeError(); err != nil {
-		u.showErr(err)
+	u.showErr(u.failedUpdate())
+}
+
+// stoppedHost is a running host that an install stopped. If the installer
+// never starts, the host runs again unless the user has moved on by then.
+type stoppedHost struct {
+	settings Settings // What the host ran with.
+	shown    Settings // What the settings controls showed,
+	valid    bool     // and whether that could have been saved.
+}
+
+// stopForUpdate stops a running host for an install that has just begun. Setup
+// closes MicDrop once it runs; failedUpdate deals with the other outcome.
+func (u *desktopWindow) stopForUpdate(phase string) {
+	u.updateErr = nil // An earlier install's failure is out of date now.
+	if phase == "ready" || phase == "starting" {
+		shown, err := u.preferences()
+		u.resumeHost = &stoppedHost{u.settings, shown, err == nil}
+		u.controller.Stop()
 	}
+}
+
+// failedUpdate returns a failed install's error when it is time to show it: no
+// other dialog is open, and the host that the install stopped is back if it is
+// to come back. That host starts once the old one has finished cleaning up and
+// before the error, which stays on screen until someone dismisses it. A Stop,
+// Start, Save, Import, Forget or Exit since then is the user's newer choice,
+// and so is any edit to the settings controls, saved or not: the window must
+// not show settings that the host is not running with.
+func (u *desktopWindow) failedUpdate() error {
+	if u.updateErr == nil {
+		u.updateErr = u.updates.TakeError()
+	}
+	if u.updateErr == nil || u.modal || u.closing || u.destroyed {
+		return nil
+	}
+	if host := u.resumeHost; host != nil {
+		if u.busy || u.controller.Snapshot().Phase == "stopping" {
+			return nil
+		}
+		u.resumeHost = nil
+		if shown, err := u.preferences(); shown == host.shown && (err == nil) == host.valid {
+			_ = u.controller.Start(host.settings)
+		}
+	}
+	err := u.updateErr
+	u.updateErr = nil
+	return err
 }
 func (u *desktopWindow) action(id int) {
 	state := u.controller.Snapshot()
@@ -1019,6 +1112,7 @@ func (u *desktopWindow) action(id int) {
 			u.showErr(err)
 		}
 	case idStop:
+		u.resumeHost = nil
 		u.controller.Stop()
 	case idSave:
 		if !u.busy && state.Phase == "stopped" {
@@ -1040,6 +1134,7 @@ func (u *desktopWindow) action(id int) {
 		if path == "" || u.closing || u.destroyed || u.busy || u.controller.Snapshot().Phase != "stopped" {
 			return
 		}
+		u.resumeHost = nil
 		u.work(func() uiResult {
 			return uiResult{err: u.backend.ImportRemote(path), message: "Remote config imported. Enable remote connections and save."}
 		})
@@ -1051,6 +1146,7 @@ func (u *desktopWindow) action(id int) {
 			if u.closing || u.destroyed || u.busy || u.controller.Snapshot().Phase != "stopped" {
 				return
 			}
+			u.resumeHost = nil
 			u.work(func() uiResult {
 				return uiResult{err: u.backend.ForgetRemote(), message: "Remote config removed."}
 			})
@@ -1163,18 +1259,9 @@ func (u *desktopWindow) action(id int) {
 				u.showErr(errors.New("disconnect or stop the active phone session before installing an update"))
 				return
 			}
-			var resume func()
-			if state.Phase != "stopped" {
-				// Setup closes MicDrop once it runs. If the installer never starts,
-				// put the host back the way the user had it.
-				stopped := u.controller.Stop()
-				settings := u.settings
-				resume = func() {
-					<-stopped
-					_ = u.controller.Start(settings)
-				}
+			if u.updates.StartInstall(*snap.Available) {
+				u.stopForUpdate(state.Phase)
 			}
-			u.updates.StartInstall(*snap.Available, resume)
 		} else {
 			if err := updater.ValidateReleaseURL(snap.Available.PageURL); err != nil {
 				u.showErr(err)
@@ -1478,6 +1565,7 @@ func desktopProcedure(hwnd uintptr, message uint32, wparam, lparam uintptr) uint
 	case 0x11:
 		// A normal Exit remains asynchronous. Windows logoff gets a bounded cleanup
 		// opportunity; process termination will release any remaining OS resources.
+		u.resumeHost = nil
 		select {
 		case <-u.controller.Stop():
 		case <-time.After(5 * time.Second):
