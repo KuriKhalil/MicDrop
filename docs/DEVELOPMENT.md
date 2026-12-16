@@ -687,6 +687,11 @@ builds, lint, and JVM contracts.
 The rendezvous job also runs every Go package's tests under the race detector
 (`go test -race ./...`). It has no display, so the Linux desktop GUI tests skip there
 and run in the host job instead.
+Each host job also runs `govulncheck` (pinned to v1.10.0) over every Go package, so
+that the files built only for one desktop OS are checked too. It fails when the Go
+vulnerability database lists an issue in a function that MicDrop's code can reach, in a
+dependency or in the pinned Go release; the fix is usually a newer patch release in
+`go.mod`.
 A separate API 35 KVM emulator job on `ubuntu-24.04` checks Android Keystore signing
 and Conscrypt mutual TLS. Linux checks the known-offset measurement fixtures in an
 isolated Python virtual environment. Windows, Linux (`linux-x64-host`:
