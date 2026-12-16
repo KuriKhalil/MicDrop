@@ -81,7 +81,14 @@ const (
 	idUpdateBannerText
 	idUpdateBannerAction
 	idUpdateBannerDismiss
+	idInvitationTitle
 )
+
+// The Phones and phone settings pages need this client height, in 96 DPI
+// units, while the update banner shows: their last row then ends at 598 and the
+// content card 86 above the window's lower edge. A window at its minimum size
+// has about 661.
+const bannerFitHeight = 684
 
 type labelRole int
 
@@ -125,6 +132,7 @@ type desktopWindow struct {
 	controller                          *Controller
 	updates                             *updateManager
 	updateBannerVisible                 bool
+	shortLayout                         bool
 	settings                            Settings
 	directory                           string
 	page, dpi, statusTone               int
@@ -245,14 +253,19 @@ func runWindow(backend Backend, directory string, background bool, className str
 	message, _, _ := registerMessage.Call(uintptr(unsafe.Pointer(taskbarMsg)))
 	runtime.KeepAlive(taskbarMsg)
 	u.taskbarMessage = uint32(message)
-	var work rect
-	systemParameters.Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
+	// Size for the screen the window starts on, whose scale u.dpi holds. That
+	// is not always the main screen, the only one SPI_GETWORKAREA describes.
+	work, ok := windowWorkArea(hwnd)
+	if !ok {
+		systemParameters.Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0)
+	}
 	width, height := u.scale(880), u.scale(750)
 	if work.Right > work.Left {
 		width = min(width, int(work.Right-work.Left)-24)
 		height = min(height, int(work.Bottom-work.Top)-24)
 	}
 	setWindowPos.Call(hwnd, 0, 0, 0, uintptr(width), uintptr(height), 0x16)
+	u.keepInsideWorkArea()
 	u.layout()
 	u.selectPage(0)
 	u.trayUpdate("Stopped")
@@ -519,7 +532,8 @@ func (u *desktopWindow) build() error {
 	add(idPending, "EDIT", "No pending approval.", 0x10000|0x800000|0x200000|4|0x800|0x40, 2, 34, 430, -312, 68)
 	button(idApprove, "&Approve", buttonRolePrimary, 2, 34, 508, 110)
 	button(idReject, "&Reject", buttonRoleDestructive, 2, 156, 508, 110)
-	section("Pairing invitation", 2, -282, 208, 248, 24)
+	add(idInvitationTitle, "STATIC", "Pairing invitation", 0, 2, -282, 208, 248, 24)
+	u.setLabelRole(idInvitationTitle, labelRoleSection)
 	add(idQR, "STATIC", "", 0xD, 2, -282, 236, 248, 248)
 	button(idCopy, "Copy pairing link", buttonRoleDefault, 2, -282, 494, 248)
 	add(idExpiry, "STATIC", "Pairing is closed.", 0, 2, -282, 532, 248, 22)
@@ -572,6 +586,39 @@ func (u *desktopWindow) build() error {
 	u.tick()
 	return nil
 }
+
+// windowWorkArea returns the work area of the screen the window is on.
+func windowWorkArea(hwnd uintptr) (rect, bool) {
+	monitor, _, _ := user32.NewProc("MonitorFromWindow").Call(hwnd, 2) // MONITOR_DEFAULTTONEAREST
+	info := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
+	ok, _, _ := user32.NewProc("GetMonitorInfoW").Call(monitor, uintptr(unsafe.Pointer(&info)))
+	return info.Work, ok != 0
+}
+
+// startInside returns where a window with this frame should start: inside work
+// when it fits, and at work's top and left when it does not, so that the title
+// bar stays reachable.
+func startInside(frame, work rect) (x, y int32) {
+	x = max(work.Left, min(frame.Left, work.Right-(frame.Right-frame.Left)))
+	y = max(work.Top, min(frame.Top, work.Bottom-(frame.Bottom-frame.Top)))
+	return x, y
+}
+
+// keepInsideWorkArea applies startInside. Windows picks the starting position
+// before the window has its final size, which can leave the lower edge and
+// the footer buttons behind the taskbar.
+func (u *desktopWindow) keepInsideWorkArea() {
+	work, ok := windowWorkArea(u.hwnd)
+	if !ok {
+		return
+	}
+	var frame rect
+	user32.NewProc("GetWindowRect").Call(u.hwnd, uintptr(unsafe.Pointer(&frame)))
+	if x, y := startInside(frame, work); x != frame.Left || y != frame.Top {
+		setWindowPos.Call(u.hwnd, 0, uintptr(x), uintptr(y), 0, 0, 0x15)
+	}
+}
+
 func (u *desktopWindow) layout() {
 	if u.hwnd == 0 {
 		return
@@ -583,8 +630,28 @@ func (u *desktopWindow) layout() {
 	if u.updateBannerVisible {
 		offset = updateBannerHeight
 	}
-	for _, c := range u.controls {
+	// A window too short for the banner keeps both pages on the content card:
+	// the pairing status takes the invitation title's row, the approved phones
+	// list gives up the remainder it cannot show (a list box shows whole rows
+	// only) and the controls under it follow, and the phone settings list and
+	// status give up one row.
+	u.shortLayout = u.updateBannerVisible && height < bannerFitHeight
+	title, phones := u.controls[idInvitationTitle], u.controls[idPhoneList]
+	const row = 24 // List rows; see resizeControl.
+	for id, c := range u.controls {
 		x, y, w, h := c.x, c.y, c.w, c.h
+		if u.shortLayout {
+			switch {
+			case id == idExpiry:
+				y = title.y
+			case id == idPhoneList:
+				h -= (h - 2) % row
+			case id == idPhoneSettingsList || id == idPhoneSettingsStatus:
+				h -= row
+			case c.page == phones.page && c.x >= 0 && c.y > phones.y:
+				y -= (phones.h - 2) % row
+			}
+		}
 		if x < 0 {
 			x = width + x
 		}
@@ -598,6 +665,13 @@ func (u *desktopWindow) layout() {
 		}
 		setWindowPos.Call(c.handle, 0, uintptr(u.scale(x)), uintptr(u.scale(y)), uintptr(u.scale(max(w, 1))), uintptr(u.scale(h)), 0x14)
 	}
+	if title.handle != 0 {
+		mode := uintptr(0)
+		if u.page == title.page && !u.shortLayout {
+			mode = 5
+		}
+		showWindow.Call(title.handle, mode)
+	}
 	invalidateRect.Call(u.hwnd, 0, 1)
 }
 
@@ -609,7 +683,7 @@ func windowsTabPaintedLabel(text string) string {
 
 func (u *desktopWindow) selectPage(page int) {
 	u.page = page
-	for _, c := range u.controls {
+	for id, c := range u.controls {
 		mode := uintptr(0)
 		if c.page == -2 {
 			if u.updateBannerVisible {
@@ -617,6 +691,9 @@ func (u *desktopWindow) selectPage(page int) {
 			}
 		} else if c.page < 0 || c.page == page {
 			mode = 5
+		}
+		if id == idInvitationTitle && u.shortLayout {
+			mode = 0 // The pairing status has its row.
 		}
 		showWindow.Call(c.handle, mode)
 	}
