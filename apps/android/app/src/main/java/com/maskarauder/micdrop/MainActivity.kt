@@ -1802,9 +1802,10 @@ open class MainActivity : ComponentActivity() {
             connectButton.text = when {
                 resume -> getString(R.string.resume_listen_and_talk)
                 pendingConnect || pairingConnect.pending || pendingMicrophoneText != null || pendingOutputPermission != null -> "Connecting…"
-                entered.isEmpty() && savedState.available -> "Reconnect"
+                entered.isEmpty() && savedState.available -> RECONNECT_LABEL
                 else -> getString(R.string.connect)
             }
+            val reconnectOffered = connectButton.isEnabled && connectButton.text.toString() == RECONNECT_LABEL
             scanButton.isEnabled = idle
             val emphasizeScan = shouldEmphasizeScanAction(savedState.available, entered)
             if (scanButtonEmphasized != emphasizeScan) {
@@ -1889,7 +1890,7 @@ open class MainActivity : ComponentActivity() {
             advancedSection.summarize(getString(R.string.advanced_summary,
                 ConnectionTimeout.seconds(AppConnectionSettings.load(this)[ConnectionTimeout.RECOVERY])))
             diagnosticsSection.summarize(getString(R.string.version_label, BuildConfig.VERSION_NAME))
-            renderStatus(local, current, mode)
+            renderStatus(local, current, mode, reconnectOffered)
         } finally { renderingControls = false }
     }
 
@@ -1965,7 +1966,7 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun renderStatus(local: Boolean, current: SessionView, mode: StreamMode?) {
+    private fun renderStatus(local: Boolean, current: SessionView, mode: StreamMode?, reconnectOffered: Boolean) {
         val pendingPermission = pendingMicrophoneText != null || pendingInputChoice != null || pendingOutputPermission != null
         statusTitle.text = when {
             local -> "Local audio test"
@@ -1999,7 +2000,8 @@ open class MainActivity : ComponentActivity() {
             savedState.pairing -> savedState.message
             mode != null -> listOf(current.destination, current.networkStatus,
                 current.outputPause?.takeIf { mode.playback && current.outputEnabled }?.detail,
-                idleMessage ?: message.takeUnless { current.phase == SessionPhase.PLAYING }).filterNotNull().filter { it.isNotBlank() }.joinToString("\n")
+                idleMessage ?: message.takeUnless { current.phase == SessionPhase.PLAYING }?.let { pausedStatus(it, reconnectOffered) })
+                .filterNotNull().filter { it.isNotBlank() }.joinToString("\n")
             idleMessage != null -> idleMessage
             current.phase == SessionPhase.ENDED -> message?.lineSequence()?.firstOrNull() ?: "Stopped."
             savedState.available -> savedState.message.lineSequence().firstOrNull().orEmpty()
