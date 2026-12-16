@@ -103,8 +103,8 @@ no reason, `manual` or an unknown token shows "Resuming the phone connection…"
 `automatic` shows "The phone is reconnecting to apply a change…". No text
 claims that a person pressed Play, because accessory and system Play also
 arrive as `manual`. A microphone input switch on a current phone ends the old
-session as a pause, so the row briefly shows "Paused on the phone. Tap Play on
-the phone to resume.", then the reconnecting text, and no Phone connected
+session as a pause, so the row briefly shows "Paused on the phone. Resume
+playback there.", then the reconnecting text, and no Phone connected
 notice. Connect after Stop (also while paused), a different or unidentified
 phone, a first connection after pausing during setup, an ordinary Stop or
 failure, and a host restart show "Connecting to the phone…" and notify Phone
