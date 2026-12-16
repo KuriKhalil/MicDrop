@@ -372,7 +372,7 @@ func (c *Controller) publish(generation uint64, e Event) {
 		c.settingsQueued = false
 		c.state.SessionState = ""
 		c.state.Status = "Ready for a paired phone"
-		c.state.Message = "Last session: " + e.Message
+		c.state.Message = sessionEnding(e.Message)
 		c.pausedPhone = ""
 		switch e.Message {
 		case "receiver_pause":
@@ -403,4 +403,41 @@ func (c *Controller) publish(generation uint64, e Event) {
 		}
 		c.connectionState(c.state.PhoneKey, state)
 	}
+}
+
+// What the window says about a session that has ended, for each reason the
+// host or the phone can give. Each is one line in the message area. Pauses and
+// interruptions have their own text above, and a setup that failed on this
+// computer is followed by its cause.
+var sessionEndings = map[string]string{
+	// Someone ended it.
+	"receiver_stop":   "Stopped on the phone.",
+	"offer_cancelled": "The phone cancelled its connection attempt.",
+	"host_stopped":    "The host was stopped.",
+	"device_revoked":  "This phone is no longer paired, so its session ended.",
+	// The phone could not go on.
+	"receiver_output_lost":     "The phone's audio output was disconnected. Choose one there and reconnect.",
+	"receiver_service_stopped": "MicDrop stopped running on the phone. Reconnect from the phone.",
+	"receiver_failure":         "The phone reported that the connection failed. Reconnect from the phone.",
+	// The connection could not be set up, or could not be kept.
+	"invitation_expired":            "The invitation expired before the phone connected.",
+	"pairing_timeout":               "The phone did not finish connecting in time. Try again from the phone.",
+	"session_initialization_failed": "The session could not start on this computer.",
+	"session_creation_failed":       "This computer could not create the session. Try again from the phone.",
+	"microphone_return_unavailable": "The phone asked to send its microphone, which this host cannot receive.",
+	"offer_failed":                  "This computer could not prepare the connection. Try again from the phone.",
+	"answer_rejected":               "The phone's reply could not be used. Try again from the phone.",
+	"ice_exchange_failed":           "The phone and this computer could not exchange network routes. Try again.",
+	"receiver_timeout":              "The phone stopped responding. Check its network, then reconnect from the phone.",
+	"audio_session_lost":            "The audio session with the phone was lost. Reconnect from the phone.",
+	"microphone_bridge_failed":      "The phone microphone destination stopped working. Check it in Options.",
+	"statistics_unavailable":        "This computer could not read the connection's state. Reconnect from the phone.",
+}
+
+// A reason this build does not know is shown as it is.
+func sessionEnding(reason string) string {
+	if text, ok := sessionEndings[reason]; ok {
+		return text
+	}
+	return "Last session: " + reason
 }

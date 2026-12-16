@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MPL-2.0
+
+package desktop
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// Reasons with their own handling in the controller: a pause or an interruption is a state, not an ending.
+var sessionStates = map[string]bool{
+	"receiver_pause": true, "receiver_focus_lost": true,
+	"receiver_focus_lost_transient": true, "receiver_focus_lost_permanent": true,
+}
+
+// Every reason the host can end a session with, read from the code that produces them.
+func sessionEndReasons(t *testing.T) map[string]bool {
+	t.Helper()
+	produced := regexp.MustCompile(`(?:\bstop\(|\bfinish\(current, |\bendReason = |\breason := )"([a-z_]+)"|:\s+"(receiver_[a-z_]+)"`)
+	reasons := map[string]bool{}
+	for _, pattern := range []string{"../session/*.go", "../../apps/windows-host/stream.go"} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatal(pattern, files, err)
+		}
+		for _, file := range files {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			source, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, match := range produced.FindAllStringSubmatch(string(source), -1) {
+				reasons[match[1]+match[2]] = true
+			}
+		}
+	}
+	return reasons
+}
+
+func TestEverySessionEndReasonHasPlainWording(t *testing.T) {
+	reasons := sessionEndReasons(t)
+	// The scan has to keep finding the reasons, or the test below proves nothing.
+	for _, known := range []string{"receiver_timeout", "pairing_timeout", "audio_session_lost", "microphone_bridge_failed",
+		"offer_cancelled", "device_revoked", "host_stopped", "receiver_stop", "receiver_pause", "receiver_focus_lost",
+		"receiver_output_lost"} {
+		if !reasons[known] {
+			t.Fatalf("the scan no longer finds %q", known)
+		}
+	}
+	for reason := range reasons {
+		if sessionStates[reason] {
+			continue
+		}
+		text, ok := sessionEndings[reason]
+		if !ok {
+			t.Errorf("%q would be shown as a code: give it a sentence in sessionEndings", reason)
+			continue
+		}
+		// The message area is one line high on every desktop.
+		if strings.Contains(text, "_") || !strings.HasSuffix(text, ".") || len(text) > 80 {
+			t.Errorf("%q: %q is not one short, plain line", reason, text)
+		}
+	}
+	for reason := range sessionEndings {
+		if !reasons[reason] {
+			t.Errorf("%q has wording, and nothing ends a session with it", reason)
+		}
+	}
+}
+
+func TestSessionEndShowsTheSentence(t *testing.T) {
+	c, emit, _ := testController(t, nil)
+	emit(Event{Kind: "session_begin", Session: 1})
+	emit(Event{Kind: "session_status", Session: 1, State: "connected"})
+	emit(Event{Kind: "session_end", Session: 1, Message: "receiver_timeout"})
+	if got := c.Snapshot().Message; got != sessionEndings["receiver_timeout"] || strings.Contains(got, "receiver_timeout") {
+		t.Fatalf("message = %q", got)
+	}
+	// A host newer than this window may know reasons it does not.
+	emit(Event{Kind: "session_begin", Session: 2})
+	emit(Event{Kind: "session_end", Session: 2, Message: "reason_from_a_newer_host"})
+	if got := c.Snapshot().Message; got != "Last session: reason_from_a_newer_host" {
+		t.Fatalf("message = %q", got)
+	}
+	// Pausing keeps its own guidance.
+	emit(Event{Kind: "session_begin", Session: 3})
+	emit(Event{Kind: "session_end", Session: 3, Message: "receiver_pause"})
+	if got := c.Snapshot().Message; !strings.HasPrefix(got, "Paused on the phone.") {
+		t.Fatalf("message = %q", got)
+	}
+}
