@@ -5,6 +5,7 @@ package updater
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,12 @@ import (
 	"testing"
 	"time"
 )
+
+type failingRoundTripper struct{ err error }
+
+func (f failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
+}
 
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
@@ -279,10 +286,11 @@ func TestCheckReportsRefusedRedirect(t *testing.T) {
 		t.Fatalf("redirect loop: got %v", err)
 	}
 
-	gone := httptest.NewServer(http.NotFoundHandler())
-	goneURL := gone.URL + "/manifest.json"
-	gone.Close()
-	_, err = newClient(goneURL).Check(context.Background(), true)
+	// Use a failing transport instead of closing an httptest.Server so Linux
+	// ephemeral-port reuse cannot hand the port to another listener between Close and Check.
+	gone := newClient(DefaultManifestURL)
+	gone.HTTPClient = &http.Client{Transport: failingRoundTripper{err: errors.New("connection refused")}}
+	_, err = gone.Check(context.Background(), true)
 	if err == nil || err.Error() != "could not reach GitHub to check for updates" {
 		t.Fatalf("unreachable server: got %v", err)
 	}
