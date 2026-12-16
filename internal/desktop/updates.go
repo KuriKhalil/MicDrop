@@ -188,6 +188,13 @@ func (m *updateManager) runCheck(manual bool) {
 		m.mu.Unlock()
 		return
 	}
+	if m.installing {
+		// An install began while this check was under way. The banner and the
+		// status are its progress now, and the user confirmed that release.
+		m.mu.Unlock()
+		m.notifyWake()
+		return
+	}
 	if err != nil {
 		if manual {
 			m.statusText = "Update check failed: " + err.Error()
@@ -197,8 +204,12 @@ func (m *updateManager) runCheck(manual bool) {
 		return
 	}
 	if rel == nil {
-		if manual {
+		// The manifest names no newer release. That answer ends an earlier
+		// offer whichever kind of check brought it; an automatic check with
+		// nothing to take back stays as quiet as before.
+		if manual || m.available != nil {
 			m.available = nil
+			m.pendingNote = nil
 			m.dismissed = false
 			m.statusText = "MicDrop " + m.currentVer + " is up to date."
 		}
@@ -245,20 +256,22 @@ func (m *updateManager) Dismiss() {
 }
 
 // StartInstall downloads, verifies, and launches the platform installer in the background.
-// If the installer does not start (a failed download, check or launch) and the manager is not
-// closing, resume runs once after the error is recorded, so a caller that stopped the host for
-// the install can start it again. resume may be nil.
-func (m *updateManager) StartInstall(rel updater.Release, resume func()) {
+// It reports whether an install was started. rel must still be the release on offer: a check
+// can end while the user is being asked, and what they confirmed may have been withdrawn or
+// replaced by then. If the installer then does not start (a failed download, check or launch)
+// and the manager is not closing, TakeError returns the reason once Installing has cleared.
+func (m *updateManager) StartInstall(rel updater.Release) bool {
 	if m == nil || m.backend.InstallUpdate == nil {
-		return
+		return false
 	}
 	m.mu.Lock()
-	if m.installing || m.ctx.Err() != nil {
+	if m.installing || m.ctx.Err() != nil || m.available == nil || *m.available != rel {
 		m.mu.Unlock()
-		return
+		return false
 	}
 	m.installing = true
 	m.dismissed = false
+	m.pendingErr = nil // An earlier install's failure is out of date now.
 	m.progressText = "Downloading MicDrop " + rel.Version + "…"
 	m.statusText = m.progressText
 	installFn := m.backend.InstallUpdate
@@ -295,10 +308,8 @@ func (m *updateManager) StartInstall(rel updater.Release, resume func()) {
 		}
 		m.mu.Unlock()
 		m.notifyWake()
-		if err != nil && resume != nil {
-			resume()
-		}
 	}()
+	return true
 }
 
 func (m *updateManager) canInstallLocked(rel *updater.Release) bool {

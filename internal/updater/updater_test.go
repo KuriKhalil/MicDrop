@@ -5,6 +5,7 @@ package updater
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,12 @@ import (
 	"testing"
 	"time"
 )
+
+type failingRoundTripper struct{ err error }
+
+func (f failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
+}
 
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
@@ -125,7 +132,7 @@ func TestCheckFindsUpdateThrottlesAutoAndAllowsManual(t *testing.T) {
 	// Second automatic check within 24 hours must not hit the network.
 	now = now.Add(2 * time.Hour)
 	rel2, err := client.Check(context.Background(), false)
-	if err != nil || rel2 != nil {
+	if err != ErrCheckSkipped || rel2 != nil {
 		t.Fatalf("expected throttled auto check, got rel=%+v err=%v", rel2, err)
 	}
 	if hits.Load() != 1 {
@@ -188,7 +195,7 @@ func TestAutomaticChecksStayADayApartWithoutSavedState(t *testing.T) {
 		t.Fatal("expected the first automatic check to fail")
 	}
 	now = now.Add(time.Hour)
-	if err := auto(failing); err != nil || hits.Load() != 1 {
+	if err := auto(failing); err != ErrCheckSkipped || hits.Load() != 1 {
 		t.Fatalf("automatic check an hour after a failure: err=%v, %d requests", err, hits.Load())
 	}
 	if _, err := failing.Check(context.Background(), true); err == nil || hits.Load() != 2 {
@@ -207,7 +214,7 @@ func TestAutomaticChecksStayADayApartWithoutSavedState(t *testing.T) {
 		t.Fatalf("first automatic check: err=%v, %d requests", err, hits.Load())
 	}
 	now = now.Add(AutoCheckInterval - time.Minute)
-	if err := auto(stateless); err != nil || hits.Load() != 1 {
+	if err := auto(stateless); err != ErrCheckSkipped || hits.Load() != 1 {
 		t.Fatalf("automatic check before a day has passed: err=%v, %d requests", err, hits.Load())
 	}
 	now = now.Add(time.Minute)
@@ -279,10 +286,11 @@ func TestCheckReportsRefusedRedirect(t *testing.T) {
 		t.Fatalf("redirect loop: got %v", err)
 	}
 
-	gone := httptest.NewServer(http.NotFoundHandler())
-	goneURL := gone.URL + "/manifest.json"
-	gone.Close()
-	_, err = newClient(goneURL).Check(context.Background(), true)
+	// Use a failing transport instead of closing an httptest.Server so Linux
+	// ephemeral-port reuse cannot hand the port to another listener between Close and Check.
+	gone := newClient(DefaultManifestURL)
+	gone.HTTPClient = &http.Client{Transport: failingRoundTripper{err: errors.New("connection refused")}}
+	_, err = gone.Check(context.Background(), true)
 	if err == nil || err.Error() != "could not reach GitHub to check for updates" {
 		t.Fatalf("unreachable server: got %v", err)
 	}
