@@ -21,12 +21,26 @@ function Assert-ElevatedWindows {
     }
 }
 
+function Get-DefenderPreferences([int] $Attempts = 6, [int] $DelaySeconds = 10) {
+    # WinDefend can report Running while it does not answer yet, for example while Defender
+    # restarts to update itself (seen: Get-MpPreference 0x800106ba). A later attempt succeeds.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            return Get-MpPreference
+        } catch {
+            if ($attempt -ge $Attempts) { throw }
+            Write-Host "Defender did not answer on attempt $attempt of $Attempts ($($_.Exception.Message)); retrying in $DelaySeconds seconds."
+            Start-Sleep -Seconds $DelaySeconds
+        }
+    }
+}
+
 function Assert-DefenderConfiguration {
     Assert-ElevatedWindows
     if ((Get-Service -Name WinDefend).Status -ne 'Running') {
         throw 'Microsoft Defender (WinDefend) must be running before scanning packages.'
     }
-    $preferences = Get-MpPreference
+    $preferences = Get-DefenderPreferences
     if ($preferences.DisableArchiveScanning -or $preferences.DisableScriptScanning) {
         throw 'Enable Defender archive and script scanning before scanning packages.'
     }
