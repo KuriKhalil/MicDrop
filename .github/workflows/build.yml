@@ -992,7 +992,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      SWIFT_CI_IMAGE: swift:6.3.3-noble@sha256:cd45c27b3abc42310c33cfaf3008b18156cbdc9187834c9617e8f43a26d2675c
+      SWIFT_IMAGE_REF: swift:6.3.3-noble@sha256:cd45c27b3abc42310c33cfaf3008b18156cbdc9187834c9617e8f43a26d2675c
     defaults:
       run:
         shell: bash
@@ -1000,6 +1000,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Pull pinned Swift CI image
+        run: |
+          set -euo pipefail
+          for candidate in \
+            "mirror.gcr.io/library/${SWIFT_IMAGE_REF}" \
+            "public.ecr.aws/docker/library/${SWIFT_IMAGE_REF}" \
+            "docker.io/library/${SWIFT_IMAGE_REF}"; do
+            if docker pull "$candidate"; then
+              echo "SWIFT_CI_IMAGE=$candidate" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::warning::Failed to pull $candidate; trying next mirror."
+          done
+          echo "::error::Failed to pull pinned Swift CI image ${SWIFT_IMAGE_REF} from all mirrors."
+          exit 1
       - name: Prepare Swift build scratch directory
         run: |
           cache="$RUNNER_TEMP/swift-6.3.3-build"
@@ -1047,7 +1062,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      SWIFT_CI_IMAGE: swift:6.3.3-noble@sha256:cd45c27b3abc42310c33cfaf3008b18156cbdc9187834c9617e8f43a26d2675c
+      SWIFT_IMAGE_REF: swift:6.3.3-noble@sha256:cd45c27b3abc42310c33cfaf3008b18156cbdc9187834c9617e8f43a26d2675c
       SWIFT_SOURCES: apps/ios/MicDrop apps/ios/MicDropAppTests apps/ios/MicDropKit/Package.swift apps/ios/MicDropKit/Sources apps/ios/MicDropKit/Tests
     defaults:
       run:
@@ -1056,6 +1071,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Pull pinned Swift CI image
+        run: |
+          set -euo pipefail
+          for candidate in \
+            "mirror.gcr.io/library/${SWIFT_IMAGE_REF}" \
+            "public.ecr.aws/docker/library/${SWIFT_IMAGE_REF}" \
+            "docker.io/library/${SWIFT_IMAGE_REF}"; do
+            if docker pull "$candidate"; then
+              echo "SWIFT_CI_IMAGE=$candidate" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::warning::Failed to pull $candidate; trying next mirror."
+          done
+          echo "::error::Failed to pull pinned Swift CI image ${SWIFT_IMAGE_REF} from all mirrors."
+          exit 1
       - name: Check Swift formatting
         id: lint
         run: |
