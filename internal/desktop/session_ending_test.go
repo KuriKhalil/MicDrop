@@ -94,3 +94,29 @@ func TestSessionEndShowsTheSentence(t *testing.T) {
 		t.Fatalf("message = %q", got)
 	}
 }
+
+// The notification for an ended session gives the same sentence. A reason
+// without one keeps the general advice, and an ending the user chose sends none.
+func TestSessionEndNotificationSaysWhy(t *testing.T) {
+	c, emit, _ := testController(t, nil)
+	for i, tc := range []struct{ reason, body string }{
+		{"receiver_timeout", sessionEndings["receiver_timeout"]},
+		{"microphone_bridge_failed", sessionEndings["microphone_bridge_failed"]},
+		{"reason_from_a_newer_host", "The connection could not continue. Open MicDrop or the phone report for details."},
+		{"receiver_stop", ""},
+	} {
+		c.Notices()
+		emit(Event{Kind: "session_begin", Session: uint64(i + 1)})
+		emit(Event{Kind: "session_end", Session: uint64(i + 1), Message: tc.reason})
+		notices := c.Notices()
+		if tc.body == "" {
+			if len(notices) != 0 {
+				t.Errorf("%s: notified %+v", tc.reason, notices)
+			}
+			continue
+		}
+		if len(notices) != 1 || notices[0].Title != "Phone connection ended" || notices[0].Message != tc.body || !notices[0].Warning {
+			t.Errorf("%s: notices = %+v, want one warning saying %q", tc.reason, notices, tc.body)
+		}
+	}
+}
