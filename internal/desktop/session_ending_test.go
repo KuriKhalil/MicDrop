@@ -120,3 +120,21 @@ func TestSessionEndNotificationSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// With more than one phone, the notification has to say which one ended.
+func TestSessionEndNotificationNamesThePhone(t *testing.T) {
+	c, emit, _ := testController(t, nil)
+	named, unnamed := strings.Repeat("c3", 32), strings.Repeat("d4", 32)
+	emit(Event{Kind: "phones", Phones: []Phone{{Name: "Alpha", Key: named}, {Name: "Paired phone", Key: unnamed}}})
+	for session, key := range map[uint64]string{1: named, 2: unnamed} {
+		emit(Event{Kind: "session_begin", Session: session, PhoneKey: key})
+		emit(Event{Kind: "session_status", Session: session, State: "connected"})
+	}
+	for session, want := range map[uint64]string{1: "Alpha: " + sessionEndings["receiver_timeout"], 2: sessionEndings["receiver_timeout"]} {
+		c.Notices()
+		emit(Event{Kind: "session_end", Session: session, Message: "receiver_timeout"})
+		if notices := c.Notices(); len(notices) != 1 || notices[0].Message != want {
+			t.Errorf("session %d: notices = %+v, want %q", session, notices, want)
+		}
+	}
+}
