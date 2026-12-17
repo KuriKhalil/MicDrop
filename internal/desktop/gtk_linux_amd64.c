@@ -1993,7 +1993,7 @@ void md_ui_set_button_style(int id, int style) {
   if (e == NULL || (e->kind != MD_KIND_BUTTON && e->kind != MD_KIND_TAB) || e->widget == NULL) {
     return;
   }
-  if (e->button_style_set && e->button_style == style) {
+  if (e->kind != MD_KIND_TAB && e->button_style_set && e->button_style == style) {
     return;
   }
   e->button_style_set = 1;
