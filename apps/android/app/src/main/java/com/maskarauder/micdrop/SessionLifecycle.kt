@@ -1,5 +1,8 @@
 package com.maskarauder.micdrop
 
+// Shown for a manual or restored pause. Play is the media control that resumes it.
+internal const val PAUSED_MESSAGE = "Paused. Play reconnects to live audio."
+
 internal enum class SessionPhase(val label: String) {
     IDLE("Ready"), CONNECTING("Connecting"), PLAYING("Playing"),
     RECOVERING("Recovering connection"), ROUTE_RECOVERING("Restoring selected headset"), PAUSING("Pausing"), PAUSED("Paused"),
@@ -109,7 +112,7 @@ internal class SessionLifecycle(initial: SessionView = SessionView()) {
         view = view.copy(phase = if (view.phase == SessionPhase.INTERRUPTED && !automatic)
             SessionPhase.PAUSED else if (view.phase == SessionPhase.INTERRUPTED) SessionPhase.INTERRUPTED else SessionPhase.PAUSING,
             message = if (resumeOnFocus) "Interrupted. Will resume when Android returns audio focus (up to 5 minutes)."
-                else "Paused. Play reconnects to live audio.")
+                else PAUSED_MESSAGE)
         return true
     }
 
@@ -124,7 +127,7 @@ internal class SessionLifecycle(initial: SessionView = SessionView()) {
     fun restorePause(id: String) {
         if (view.busy) return
         token = id; resumeOnFocus = false; focusReturned = false; playAfterPause = false
-        view = view.copy(phase = SessionPhase.PAUSED, message = "Paused. Play reconnects to live audio.", failureId = null)
+        view = view.copy(phase = SessionPhase.PAUSED, message = PAUSED_MESSAGE, failureId = null)
     }
 
     fun queuePlay(id: String): Boolean {

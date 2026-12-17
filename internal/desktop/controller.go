@@ -381,7 +381,8 @@ func (c *Controller) publish(generation uint64, e Event) {
 			}
 			c.state.SessionState = "paused"
 			c.state.Status = "Phone paused"
-			c.state.Message = "Paused on the phone. Tap Play on the phone to resume."
+			// The phone has two ways back, and their names differ between phones.
+			c.state.Message = "Paused on the phone. Resume playback there."
 		case "receiver_focus_lost", "receiver_focus_lost_transient", "receiver_focus_lost_permanent":
 			if c.connected {
 				c.pausedPhone = c.state.PhoneKey

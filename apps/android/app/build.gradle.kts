@@ -1,8 +1,8 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
   id("com.android.application")
-  id("org.jetbrains.kotlin.android")
 }
 
 val releaseIdentity = Properties().apply {
@@ -79,7 +79,6 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
-  kotlinOptions { jvmTarget = "17" }
   sourceSets.getByName("main").assets.srcDir("../../../.deps/webrtc/android/assets")
   sourceSets.getByName("main").assets.srcDir("../../../third_party/qr-assets")
   sourceSets.getByName("main").assets.srcDir("../../../third_party/remote-assets")
@@ -87,17 +86,23 @@ android {
   sourceSets.getByName("test").resources.srcDir("../../../apps/windows-host/testdata")
 }
 
-val projectLicenseAssets = layout.buildDirectory.dir("generated/project-license-assets")
-val syncProjectLicenses by tasks.registering(Sync::class) {
+kotlin {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_17)
+  }
+}
+
+val projectLicenseAssets = layout.buildDirectory.dir("generated/project-license-assets").get().asFile
+val syncProjectLicenses = tasks.register<Sync>("syncProjectLicenses") {
   from(rootProject.file("../../LICENSE"), rootProject.file("../../NOTICE"))
   into(projectLicenseAssets)
 }
-android.sourceSets.getByName("main").assets.srcDir(projectLicenseAssets)
+android.sourceSets.getByName("main").assets.directories.add(projectLicenseAssets.absolutePath)
 tasks.named("preBuild") { dependsOn(syncProjectLicenses) }
 
 dependencies {
   implementation("org.java-websocket:Java-WebSocket:1.6.0")
-  implementation("org.slf4j:slf4j-nop:2.0.6")
+  implementation("org.slf4j:slf4j-nop:2.0.20")
   implementation("androidx.activity:activity:1.11.0")
   // Bundled decoder and camera UI: scanning also works without internet/GMS.
   implementation("com.journeyapps:zxing-android-embedded:4.3.0")

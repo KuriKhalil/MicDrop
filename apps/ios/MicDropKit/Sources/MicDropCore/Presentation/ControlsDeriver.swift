@@ -279,6 +279,7 @@ public enum ControlsDeriver {
             r.micChecked ? Strings.quickMicOn : (modeMicrophone ? Strings.quickMicMuted : Strings.quickMicOff)
         // Periodic diagnostics published as the message carry `" snapshot:"` (`MainActivity.kt:1330`).
         let message: String? = current.messageIsDiagnosticSnapshot ? nil : current.message
+        let reconnectOffered = r.connectEnabled && r.connectLabel == Strings.reconnect
         if input.local {
             r.statusText = Strings.statusProbeRunning
         } else if input.pendingMicrophone {
@@ -288,11 +289,12 @@ public enum ControlsDeriver {
         } else if input.saved.pairing {
             r.statusText = input.saved.message
         } else if let mode {
+            let shown = message.map { pausedStatus($0, reconnectOffered: reconnectOffered) }
             let lines: [String?] = [
                 current.destination,
                 current.networkStatus,
                 (mode.hasPlayback && current.outputEnabled) ? current.outputPauseDetail : nil,
-                input.idleMessage ?? (current.phase == .playing ? nil : message),
+                input.idleMessage ?? (current.phase == .playing ? nil : shown),
             ]
             r.statusText = lines.compactMap { $0 }.filter { !isBlank($0) }.joined(separator: "\n")
         } else if let idleMessage = input.idleMessage {
@@ -315,6 +317,15 @@ public enum ControlsDeriver {
         let joined = details.joined(separator: "\n\n")
         r.diagnosticsText = isBlank(joined) ? Strings.noReport : joined
         return r
+    }
+
+    /// A paused playback session says that Play reconnects. Play is a media control; in the app the action that
+    /// reconnects is the Reconnect button, so the status card names it while the action bar offers it
+    /// (`pausedStatus`, `MainUiState.kt`). Lines after the first, such as the host's acknowledgement, are kept.
+    static func pausedStatus(_ message: String, reconnectOffered: Bool) -> String {
+        let paused = SessionLifecycle.Messages.paused
+        guard reconnectOffered, message.hasPrefix(paused) else { return message }
+        return Strings.statusPausedReconnect + String(message.dropFirst(paused.count))
     }
 
     /// `MainActivity.kt:1312-1325`, first match wins.
