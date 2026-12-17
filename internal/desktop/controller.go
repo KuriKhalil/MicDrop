@@ -518,6 +518,13 @@ func (c *Controller) publish(generation uint64, e Event) {
 			row.State = "connecting"
 			row.SettingsPending = false
 			row.SettingsMessage = ""
+			// The last session's report does not describe this one: settings
+			// and statistics wait for the phone's first report on it, and
+			// nothing can be edited before that. SettingsSupported stays, so
+			// that the editor waits for that report rather than asking for a
+			// phone update.
+			row.Mode, row.UpdatedAt, row.MetricsAt = "", time.Time{}, time.Time{}
+			row.Metrics, row.Settings = ConnectionMetrics{}, nil
 			c.connections[e.PhoneKey] = row
 		}
 		c.state.Message = "Connecting to the phone…"
