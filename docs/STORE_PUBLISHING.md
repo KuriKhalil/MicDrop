@@ -65,11 +65,11 @@ Once `MICDROP_ANDROID_UPLOAD_*` secrets are configured in `release-signing`:
   ```text
   MicDrop: PC Audio & Phone Mic
   ```
-- **Short Description (76 / 80 chars):**
+- **Short Description (72 / 80 chars):**
   ```text
-  Stream PC audio over Wi-Fi & send your mic back. Private, local, no account.
+  Stream PC audio & phone mic. Easy install, auto-updates; free on GitHub.
   ```
-- **Full Description (1,836 / 4,000 chars):**
+- **Full Description (2,082 / 4,000 chars):**
   ```text
   MicDrop streams desktop audio from your computer to your Android phone over local Wi-Fi and lets you send your phone or headset microphone back to your PC—with no account, cloud login, or subscription.
 
@@ -83,6 +83,7 @@ Once `MICDROP_ANDROID_UPLOAD_*` secrets are configured in `release-signing`:
   • Mutual TLS & Pinned Identity: Control traffic and WebRTC audio streams are encrypted end-to-end between your paired phone and desktop host.
   • Explicit Session Lifecycle: Audio playback and microphone capture run only when you tap Connect, show persistent system status indicators while active, and stop immediately when you tap Stop.
   • Open Source: First-party code is licensed under MPL-2.0 with no ads, analytics SDKs, or telemetry.
+  • Convenience Build: This one-time paid store release supports development with easy installation and automatic updates. Free desktop hosts, source code, and sideloadable developer builds are available on GitHub (github.com/maskarauder/MicDrop).
 
   REQUIREMENTS
   • Desktop App: Free, open-source MicDrop host on Windows 11 (or experimental Linux x64 / Apple Silicon macOS), available at maskarauder.com/micdrop.
@@ -166,6 +167,7 @@ You can also trigger `iPhone App Store screenshots` manually from the GitHub Act
   • Mutual TLS & Pinned Identity: Control traffic and WebRTC audio streams are encrypted end-to-end between your paired iPhone and desktop host.
   • Explicit Session Lifecycle: Audio playback and microphone capture run only when you tap Connect, integrate with Lock Screen Now Playing controls while active, and stop immediately when you tap Stop.
   • Open Source: First-party code is licensed under MPL-2.0 with no ads, analytics SDKs, or telemetry.
+  • Convenience Build: This one-time paid store release supports development with easy installation and automatic updates. Free desktop hosts, source code, and sideloadable developer builds are available on GitHub (github.com/maskarauder/MicDrop).
 
   REQUIREMENTS
   • Desktop App: Free, open-source MicDrop host on Windows 11 (or experimental Linux x64 / Apple Silicon macOS), available at maskarauder.com/micdrop.
