@@ -63,6 +63,8 @@ speaker-to-microphone latency measurements.
 | `%LOCALAPPDATA%\MicDrop\desktop-v1.json` | Desktop preferences |
 | `%LOCALAPPDATA%\MicDrop\identity` | Protected host identity, pairings, and remote configuration |
 | `%LOCALAPPDATA%\MicDrop\logs` | Connection logs; also available through **Open logs** |
+| `%LOCALAPPDATA%\MicDrop\update-check.json` | Last automatic update-check timestamp |
+| `%LOCALAPPDATA%\MicDrop\updates` | Temporary staging directory for verified downloaded installers |
 
 Save host settings while the host is stopped. **Options** controls sign-in
 startup, notifications, logging, and log retention. Startup is opt-in. Turning

@@ -4,7 +4,7 @@ MicDrop streams desktop audio (Windows 11, or experimental Linux x64 and Apple
 Silicon macOS 14.2+) to an Android phone or iPhone and its headphones. It can
 also send the phone or a supported headset microphone back to the computer.
 
-MicDrop `0.1.0` is publicly released on Windows 11 (GitHub Releases), Android
+MicDrop is publicly released on Windows 11 (GitHub Releases), Android
 ([Google Play](https://play.google.com/store/apps/details?id=com.maskarauder.micdrop)),
 and iPhone ([App Store](https://apps.apple.com/us/app/micdrop-audio/id6834570593)
 as **MicDrop Audio**), with experimental Linux x64 and Apple Silicon macOS

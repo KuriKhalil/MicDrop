@@ -41,6 +41,7 @@ func deviceByKey(state Snapshot, key string) (DeviceConnection, bool) {
 }
 
 func (u *desktopWindow) renderConnections(state Snapshot) {
+	u.pruneSavedDeviceAudio(state)
 	selected := u.selectedDeviceKey()
 	var display strings.Builder
 	connected, paused := 0, 0
@@ -163,6 +164,32 @@ func (u *desktopWindow) clearSavedDeviceAudio(key string) {
 		return
 	}
 	u.settings = next
+}
+
+func (u *desktopWindow) pruneSavedDeviceAudio(state Snapshot) {
+	if !state.PhonesLoaded || len(u.settings.DeviceAudio) == 0 {
+		return
+	}
+	allowed := make(map[string]bool, len(state.Phones))
+	for _, phone := range state.Phones {
+		allowed[phone.Key] = true
+	}
+	var stale []string
+	for key := range u.settings.DeviceAudio {
+		if !allowed[key] {
+			stale = append(stale, key)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	next := u.settings.Clone()
+	for _, key := range stale {
+		next.SetDeviceAudio(key, DeviceAudioState{})
+	}
+	if err := SaveSettings(u.directory, next); err == nil {
+		u.settings = next
+	}
 }
 
 func (u *desktopWindow) openPhoneSettings() {

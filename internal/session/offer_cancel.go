@@ -12,6 +12,7 @@ const offerAttemptHeader = "X-MicDrop-Offer-Attempt"
 // authenticated request budget and this fixed cap; never evict a live tombstone.
 const cancelledOfferTTL = 2 * time.Minute
 const maxCancelledOffers = 256
+const maxCancelledOffersPerClient = 64
 
 type offerAttempt struct{ client, nonce string }
 
@@ -65,7 +66,15 @@ func (h *Host) cancelOffer(w http.ResponseWriter, r *http.Request, client string
 	h.pruneCancelledOffers()
 	key := offerAttempt{client, nonce}
 	if _, exists := h.cancelledOffers[key]; !exists {
-		if len(h.cancelledOffers) >= maxCancelledOffers {
+		clientCount := 0
+		if h.authority != nil && client != "" {
+			for existing := range h.cancelledOffers {
+				if existing.client == client {
+					clientCount++
+				}
+			}
+		}
+		if len(h.cancelledOffers) >= maxCancelledOffers || (h.authority != nil && client != "" && clientCount >= maxCancelledOffersPerClient) {
 			h.mu.Unlock()
 			http.Error(w, "Cancellation limit", 429)
 			return

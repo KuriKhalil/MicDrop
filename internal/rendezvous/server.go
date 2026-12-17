@@ -94,7 +94,8 @@ func New(config Config) (*Server, error) {
 		config.TURN = &t
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{config: config, principals: map[[32]byte]*principal{}, global: newBucket(120, 60), ctx: ctx, cancel: cancel, now: time.Now,
+	routes := max(1, len(config.Routes))
+	s := &Server{config: config, principals: map[[32]byte]*principal{}, global: newBucket(float64(120*routes), float64(60*routes)), ctx: ctx, cancel: cancel, now: time.Now,
 		waitTimeout: 25 * time.Second, idleTimeout: 30 * time.Second, writeTimeout: 5 * time.Second, lifetime: time.Hour}
 	for _, r := range config.Routes {
 		state := &routeState{}

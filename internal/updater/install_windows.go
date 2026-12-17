@@ -315,6 +315,11 @@ func (c *Client) DownloadAndVerifyInstaller(ctx context.Context, rel Release, pr
 // should offer to start the host again when it is done; nil means no.
 // It then waits for the wizard: see setupEnded for what its return means.
 func (c *Client) DownloadAndInstall(ctx context.Context, rel Release, resumeHost func() bool, progress func(string)) error {
+	if c.CurrentVersion != "" {
+		if cmp, err := CompareVersions(rel.Version, c.CurrentVersion); err != nil || cmp <= 0 {
+			return errors.New("downloaded update is not newer than the installed version")
+		}
+	}
 	exePath, err := os.Executable()
 	if err != nil || !hasInstallMarkers(exePath) {
 		return errors.New("in-app update installation is available only for installed Windows copies")
@@ -360,15 +365,26 @@ func (c *Client) DownloadAndInstall(ctx context.Context, rel Release, resumeHost
 	if progress != nil {
 		progress("Starting MicDrop " + rel.Version + " installer…")
 	}
+	if err := ctx.Err(); err != nil {
+		releaseLock()
+		_ = os.Remove(installerPath)
+		return err
+	}
 	cmd := exec.Command(installerPath, setupArguments(resumeHost != nil && resumeHost())...)
 	if err := cmd.Start(); err != nil {
+		releaseLock()
+		_ = os.Remove(installerPath)
 		return errors.New("could not start the downloaded MicDrop installer")
 	}
 	releaseLock()
 	if progress != nil {
 		progress("Continue in the MicDrop " + rel.Version + " setup window.")
 	}
-	return setupEnded(ctx, rel.Version, cmd.Wait)
+	waitErr := setupEnded(ctx, rel.Version, cmd.Wait)
+	if ctx.Err() == nil {
+		_ = os.Remove(installerPath)
+	}
+	return waitErr
 }
 
 // setupEnded waits for setup and says what its end means for this process.

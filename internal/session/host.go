@@ -73,6 +73,7 @@ type Host struct {
 	mu                sync.Mutex
 	active            map[string]*managedSession
 	hostAudio         map[string]HostAudioState
+	hostAudioGen      map[string]uint64
 	clientLimits      map[string]*requestLimits
 	closed            string
 	invitation        string
@@ -106,6 +107,7 @@ func NewHost(invitation string, expires time.Time, factory Factory) *Host {
 	return &Host{
 		active:       make(map[string]*managedSession),
 		hostAudio:    make(map[string]HostAudioState),
+		hostAudioGen: make(map[string]uint64),
 		clientLimits: make(map[string]*requestLimits),
 		invitation:   invitation,
 		expires:      expires,
@@ -124,6 +126,9 @@ func (h *Host) limitsFor(client string) *requestLimits {
 	}
 	if l, ok := h.clientLimits[client]; ok {
 		return l
+	}
+	if h.authority != nil && !h.authority.Allowed(client) {
+		return h.unauthLimits
 	}
 	l := newRequestLimits()
 	h.clientLimits[client] = l
@@ -307,6 +312,7 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 		current.server.duplex = request.Duplex == 1
 		current.server.hostMuted = audio.Muted
 		current.server.hostDeafened = audio.Deafened
+		current.server.hostAudioGen = h.hostAudioGen[client]
 	}
 	s := current.server
 	h.mu.Unlock()
@@ -394,11 +400,16 @@ func (h *Host) SetHostAudioMute(client string, muted, deafened bool) error {
 	if h.hostAudio == nil {
 		h.hostAudio = make(map[string]HostAudioState)
 	}
+	if h.hostAudioGen == nil {
+		h.hostAudioGen = make(map[string]uint64)
+	}
 	if !muted && !deafened {
 		delete(h.hostAudio, client)
 	} else {
 		h.hostAudio[client] = HostAudioState{Muted: muted, Deafened: deafened}
 	}
+	h.hostAudioGen[client]++
+	gen := h.hostAudioGen[client]
 	current := h.active[client]
 	var s *Server
 	if current != nil && h.closed == "" {
@@ -408,7 +419,7 @@ func (h *Host) SetHostAudioMute(client string, muted, deafened bool) error {
 	if s == nil {
 		return nil
 	}
-	if err := s.setHostAudioMute(muted, deafened); err != nil {
+	if err := s.setHostAudioMute(gen, muted, deafened); err != nil {
 		if reason := s.EndReason(); reason != "" {
 			h.finish(current, reason)
 		}
@@ -467,24 +478,40 @@ func (h *Host) CheckAll() ([]SessionStatus, error) {
 	h.mu.Lock()
 	sessions := h.snapshotReadyLocked()
 	h.mu.Unlock()
-	var results []SessionStatus
-	for _, current := range sessions {
-		if h.authority != nil && !h.authority.Allowed(current.client) {
-			h.finish(current, "device_revoked")
-			continue
-		}
-		status, err := current.server.Check()
-		if status != nil {
-			current.resources.Log.Host(*status)
-		}
-		if state := current.resources.Log.State(); (state == "full" || state == "unavailable") && current.resources.LogWarning != nil {
-			current.warn.Do(current.resources.LogWarning)
-		}
-		if err != nil {
-			h.finish(current, current.server.EndReason())
-		}
-		if status != nil {
-			results = append(results, SessionStatus{Client: current.client, Session: current.resources.ID, Status: *status})
+	if len(sessions) == 0 {
+		return nil, nil
+	}
+	slots := make([]*SessionStatus, len(sessions))
+	var wg sync.WaitGroup
+	for i, current := range sessions {
+		wg.Add(1)
+		go func(idx int, cur *managedSession) {
+			defer wg.Done()
+			if h.authority != nil && !h.authority.Allowed(cur.client) {
+				h.finish(cur, "device_revoked")
+				return
+			}
+			status, err := cur.server.Check()
+			if status != nil {
+				cur.resources.Log.Host(*status)
+			}
+			if state := cur.resources.Log.State(); (state == "full" || state == "unavailable") && cur.resources.LogWarning != nil {
+				cur.warn.Do(cur.resources.LogWarning)
+			}
+			if err != nil {
+				h.finish(cur, cur.server.EndReason())
+			}
+			if status != nil {
+				entry := SessionStatus{Client: cur.client, Session: cur.resources.ID, Status: *status}
+				slots[idx] = &entry
+			}
+		}(i, current)
+	}
+	wg.Wait()
+	results := make([]SessionStatus, 0, len(slots))
+	for _, entry := range slots {
+		if entry != nil {
+			results = append(results, *entry)
 		}
 	}
 	return results, nil
@@ -497,6 +524,12 @@ func (h *Host) Revoke(client string) {
 	h.mu.Lock()
 	delete(h.clientLimits, client)
 	delete(h.hostAudio, client)
+	delete(h.hostAudioGen, client)
+	for key := range h.cancelledOffers {
+		if key.client == client {
+			delete(h.cancelledOffers, key)
+		}
+	}
 	current := h.active[client]
 	ready := current != nil && current.server != nil
 	h.mu.Unlock()

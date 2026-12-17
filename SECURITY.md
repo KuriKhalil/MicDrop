@@ -21,7 +21,7 @@ See [GitHub's private reporting instructions](https://docs.github.com/en/code-se
 
 ## Support status
 
-MicDrop `0.1.0` is publicly released on GitHub Releases, Google Play, and the
+MicDrop is publicly released on GitHub Releases, Google Play, and the
 Apple App Store (with experimental Linux x64 and Apple Silicon macOS hosts).
 There is no established long-term support or security-response timetable. Report
 issues in older builds with their exact version or source revision; fixes are

@@ -828,7 +828,7 @@ behavior. [Releasing](RELEASING.md) covers the GitHub draft release workflow and
 [Store publishing](STORE_PUBLISHING.md) covers Google Play and Apple App Store
 submissions. Windows Authenticode signing, macOS Developer ID notarization,
 Google Play AAB upload signing/publishing, and iOS App Store / TestFlight
-signing are all wired into CI, and MicDrop `0.1.0` is live on GitHub Releases,
+signing are all wired into CI, and MicDrop is live on GitHub Releases,
 Google Play, and the Apple App Store.
 
 ## Versioned draft packages

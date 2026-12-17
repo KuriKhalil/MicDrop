@@ -122,7 +122,7 @@ Once `MICDROP_ANDROID_UPLOAD_*` secrets are configured in `release-signing`:
 
 `ios.yml` (`iPhone app`) archives, signs (`Apple Distribution`, using secrets scoped to the `main`-only `release-signing` GitHub Environment), and verifies `AppIcon.png` (`1024 × 1024`) + `PrivacyInfo.xcprivacy` on non-`pull_request` **`refs/heads/main`** runs. Pull requests and non-`main` branches receive no Apple signing secrets.
 
-To upload `com.maskarauder.micdrop` to **App Store Connect / TestFlight**, trigger `iPhone app` via `workflow_dispatch` **from `main`** (`Use workflow from: Branch: main` / `--ref main`) with `upload_testflight = true`. Dispatches with `upload_testflight = true` from any other ref fail immediately before signing. After the `ios` job verifies the signed IPA, a dedicated `publish-testflight` job pauses for required reviewer approval in the `store-publish` GitHub Environment (`APPLE_API_PRIVATE_KEY_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`), re-verifies the transferred IPA SHA-256 and signature, and uploads it via `xcrun altool`. A signed TestFlight build can be attached directly to an iOS App Store version in App Store Connect without rebuilding (`0.1.0` build `7` is live on the App Store).
+To upload `com.maskarauder.micdrop` to **App Store Connect / TestFlight**, trigger `iPhone app` via `workflow_dispatch` **from `main`** (`Use workflow from: Branch: main` / `--ref main`) with `upload_testflight = true`. Dispatches with `upload_testflight = true` from any other ref fail immediately before signing. After the `ios` job verifies the signed IPA, a dedicated `publish-testflight` job pauses for required reviewer approval in the `store-publish` GitHub Environment (`APPLE_API_PRIVATE_KEY_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`), re-verifies the transferred IPA SHA-256 and signature, and uploads it via `xcrun altool`. A signed TestFlight build can be attached directly to an iOS App Store version in App Store Connect without rebuilding (see `internal/version/version.properties` for the current build metadata).
 
 `ios-screenshots.yml` (`iPhone App Store screenshots`) automatically boots iOS Simulators on `xcode-27` (with a clean `9:41` status bar, full Wi-Fi/signal/battery, dark mode, and Debug-only deterministic scenes), captures 4 real UI screenshots (`01-connection-setup.png`, `02-connected-audio-output.png`, `03-microphone-controls.png`, `04-diagnostics-local-test.png`), converts them to strict alpha-free 24-bit RGB PNGs (`color_type=2`), validates dimensions and UI rendering via `tools/app_store_screenshots.py`, and uploads them as the **`ios-app-store-screenshots`** GitHub Actions artifact:
 - `iphone-6.3/*.png` (`1206 × 2622`, iPhone with Dynamic Island — medium display, required by App Store Connect)
@@ -154,7 +154,7 @@ You can also trigger `iPhone App Store screenshots` manually from the GitHub Act
 - **Marketing URL:** `https://maskarauder.com/micdrop/`
 - **Privacy Policy URL:** `https://maskarauder.com/micdrop/privacy/`
 - **Copyright:** `2026 Maskarauder`
-- **Description:** Reuse the Full Description in §2.2 (substituting `iPhone` for `Android phone` in the opening sentence):
+- **Description:** Reuse the Full Description in §2.2 with iPhone-specific wording (2,340 / 4,000 chars):
   ```text
   MicDrop streams desktop audio from your computer to your iPhone over local Wi-Fi and lets you send your iPhone or headset microphone back to your PC—with no account, cloud login, or subscription.
 

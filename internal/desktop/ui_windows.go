@@ -1383,6 +1383,7 @@ func (u *desktopWindow) action(id int) {
 		}
 	case idExit:
 		u.closing = true
+		u.resumeHost.Store(nil)
 		u.updates.Close()
 		u.controller.Stop()
 	}
@@ -1669,6 +1670,7 @@ func desktopProcedure(hwnd uintptr, message uint32, wparam, lparam uintptr) uint
 			showWindow.Call(hwnd, 0)
 		} else {
 			u.closing = true
+			u.resumeHost.Store(nil)
 			u.updates.Close()
 			u.controller.Stop()
 			u.tick()

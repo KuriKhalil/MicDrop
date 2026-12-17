@@ -653,6 +653,8 @@ typedef struct MdControlEntry {
   int x, y, w, h;
   int readonly_flag;
   int suppress_events;
+  int button_style_set;
+  int button_style;
   void* outer;
   void* widget;
   void* extra;
@@ -1991,6 +1993,11 @@ void md_ui_set_button_style(int id, int style) {
   if (e == NULL || (e->kind != MD_KIND_BUTTON && e->kind != MD_KIND_TAB) || e->widget == NULL) {
     return;
   }
+  if (e->kind != MD_KIND_TAB && e->button_style_set && e->button_style == style) {
+    return;
+  }
+  e->button_style_set = 1;
+  e->button_style = style;
   mdRemoveClass(e->widget, "micdrop-btn-primary");
   mdRemoveClass(e->widget, "micdrop-btn-destructive");
   mdRemoveClass(e->widget, "micdrop-btn-tab");
