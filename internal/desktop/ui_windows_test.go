@@ -411,6 +411,20 @@ func TestWindowsDesktopControls(t *testing.T) {
 	if portStyle&0x800 != 0 {
 		t.Fatal("port remains read-only after cleanup")
 	}
+
+	// Mute and Deafen save the phone's audio and nothing else: a port typed
+	// on screen stays unsaved, also once the lists have been refreshed.
+	setText(child(idPort), "9876")
+	send(hwnd, 0x111, uintptr(idRefreshNetwork), 0)
+	wait(func() bool { return themeEnabled(child(idRefreshNetwork)) })
+	send(hwnd, 0x111, uintptr(idDeviceMute), 0)
+	if muted, err := LoadSettings(directory); err != nil || muted.Port != settings.Port || !muted.DeviceAudio[phoneKey].Muted {
+		t.Fatalf("Mute after a refresh saved port %d and muted=%v (err %v), want port %d and muted", muted.Port, muted.DeviceAudio[phoneKey].Muted, err, settings.Port)
+	}
+	if got := textAt(child(idPort)); got != "9876" {
+		t.Fatalf("Mute replaced the typed port with %q", got)
+	}
+	send(hwnd, 0x111, uintptr(idDeviceMute), 0)
 	send(hwnd, 0x111, uintptr(idOptions), 0)
 	send(child(idNotifications), 0xF5, 0, 0) // Native BM_CLICK must still toggle.
 	if !checked(child(idNotifications)) {
@@ -431,7 +445,7 @@ func TestWindowsDesktopControls(t *testing.T) {
 	send(child(idCheckUpdates), 0xF5, 0, 0)
 	send(hwnd, 0x111, uintptr(idSave), 0)
 	saved, err := LoadSettings(directory)
-	if err != nil || saved.SaveLogs || saved.LogRetention != 3 || saved.CheckUpdates {
+	if err != nil || saved.SaveLogs || saved.LogRetention != 3 || saved.CheckUpdates || saved.Port != 9876 {
 		t.Fatal(saved, err)
 	}
 }
