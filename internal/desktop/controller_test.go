@@ -178,6 +178,18 @@ var resumeReasons = []struct{ reason, message string }{
 	{"future_reason", "Resuming the phone connection…"},
 }
 
+// The phone can resume from its own button or from the system's media controls,
+// and the button is not called Play. The desktop names neither.
+func TestPausedGuidanceNamesNoPhoneControl(t *testing.T) {
+	c, emit, _ := testController(t, nil)
+	emit(Event{Kind: "session_begin", Session: 1, PhoneKey: "phone"})
+	emit(Event{Kind: "session_status", Session: 1, State: "connected"})
+	emit(Event{Kind: "session_end", Session: 1, Message: "receiver_pause"})
+	if got := c.Snapshot().Message; got != "Paused on the phone. Resume playback there." {
+		t.Fatalf("message = %q", got)
+	}
+}
+
 func TestPhonePauseAndFocusInterruptionDoNotWarnAndCanResume(t *testing.T) {
 	for _, reason := range []string{"receiver_pause", "receiver_focus_lost", "receiver_focus_lost_transient", "receiver_focus_lost_permanent"} {
 		for _, resume := range resumeReasons {

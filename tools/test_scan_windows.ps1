@@ -93,3 +93,44 @@ if ($script:labels.Count -ne 3 -or $script:waits.Count -ne 2) {
     throw 'The signature update was not attempted exactly three times.'
 }
 Write-Host 'All 3 Defender signature-update retry cases passed.'
+
+# Preference-read retry: load just that function and stand in for Defender. The wait is the stand-in above.
+$preferencesFunction = $ast.Find({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq 'Get-DefenderPreferences'
+}, $true)
+if ($null -eq $preferencesFunction) { throw 'Preference-read retry was not found.' }
+Invoke-Expression $preferencesFunction.Extent.Text
+
+$script:unanswered = 0
+$script:reads = 0
+function Get-MpPreference {
+    $script:reads++
+    if ($script:reads -le $script:unanswered) { throw 'Operation failed with the following error: 0x800106ba' }
+    return [pscustomobject]@{ MAPSReporting = 0; ReadNumber = $script:reads }
+}
+function Reset-PreferenceCase([int] $Unanswered) {
+    $script:unanswered = $Unanswered
+    $script:reads = 0
+    $script:waits = @()
+}
+
+Reset-PreferenceCase 0
+if ((Get-DefenderPreferences).ReadNumber -ne 1 -or $script:waits.Count -ne 0) {
+    throw 'Preferences that were read at once were read again.'
+}
+
+Reset-PreferenceCase 2
+if ((Get-DefenderPreferences).ReadNumber -ne 3) { throw 'The preferences of the attempt that succeeded were not returned.' }
+if (($script:waits -join ',') -ne '10,10') { throw "Unexpected preference-read waits: $($script:waits -join ',')" }
+
+Reset-PreferenceCase 99
+$failure = $null
+try { $null = Get-DefenderPreferences } catch { $failure = $_.Exception.Message }
+if ($failure -ne 'Operation failed with the following error: 0x800106ba') {
+    throw "A Defender that never answered did not stop the scan with its own error: $failure"
+}
+if ($script:reads -ne 6 -or $script:waits.Count -ne 5) {
+    throw 'The preferences were not read exactly six times.'
+}
+Write-Host 'All 3 Defender preference-read retry cases passed.'
