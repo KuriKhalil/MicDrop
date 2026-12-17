@@ -13,12 +13,12 @@ WebRTC is recorded in [WEBRTC.md](WEBRTC.md).
 
 | Component | Pinned source / package | License and packaging |
 | --- | --- | --- |
-| SwiftNIO | [swift-nio 2.103.0](https://github.com/apple/swift-nio/tree/2.103.0), revision `21de5f08c1a166a6dd293d0e587ad977bf8dac5d` | Apache-2.0, with embedded llhttp (MIT), FreeBSD `sha1.c` (BSD-3-Clause) and uSHET `cpp_magic.h` (MIT); linked into the app (NIOCore, NIOPosix, NIOHTTP1, NIOWebSocket) |
-| SwiftNIO SSL | [swift-nio-ssl 2.37.5](https://github.com/apple/swift-nio-ssl/tree/2.37.5), revision `322f3c2a4a21df31c84ca416bf65ee5e9059e440` | Apache-2.0, with vendored BoringSSL `817ab07ebb53da35afea409ab9328f578492832d` (its own license text); linked |
+| SwiftNIO | [swift-nio 2.105.3](https://github.com/apple/swift-nio/tree/2.105.3), revision `7b21dca05cdb80b9806b3000ccc375d3306544e5` | Apache-2.0, with embedded llhttp (MIT), FreeBSD `sha1.c` (BSD-3-Clause) and uSHET `cpp_magic.h` (MIT); linked into the app (NIOCore, NIOPosix, NIOHTTP1, NIOWebSocket) |
+| SwiftNIO SSL | [swift-nio-ssl 2.37.8](https://github.com/apple/swift-nio-ssl/tree/2.37.8), revision `e6f8ff479955f619238063b7897269997e739fa6` | Apache-2.0, with vendored BoringSSL `8eb25be6fa18d475291122887a7bccd3762ff236` (Apache-2.0; own license text); linked |
 | SwiftNIO Transport Services | [swift-nio-transport-services 1.28.0](https://github.com/apple/swift-nio-transport-services/tree/1.28.0), revision `67787bb645a5e67d2edcdfbe48a216cc549222d5` | Apache-2.0; linked on Apple platforms only |
-| Swift Certificates | [swift-certificates 1.21.0](https://github.com/apple/swift-certificates/tree/1.21.0), revision `ff86b924ead66f853b8baf91f3c41926a8f36177` | Apache-2.0, with musl-derived time conversion (MIT); linked (X509) |
-| Swift Crypto | [swift-crypto 4.5.2](https://github.com/apple/swift-crypto/tree/4.5.2), revision `da9d28d69ebe3894b18376c8f2395c2f37b8448f` | Apache-2.0, with vendored BoringSSL `0226f30467f540a3f62ef48d453f93927da199b6`; linked (`Crypto` re-exports CryptoKit on Apple platforms; `_CryptoExtras` links BoringSSL) |
-| Swift ASN.1 | [swift-asn1 1.7.3](https://github.com/apple/swift-asn1/tree/1.7.3), revision `3b6410f7dee09eb33cdd26260c5fd47fda19b0e2` | Apache-2.0; linked |
+| Swift Certificates | [swift-certificates 1.21.2](https://github.com/apple/swift-certificates/tree/1.21.2), revision `ac5e08be49ab662815859ef1029b757fa857ae2c` | Apache-2.0, with musl-derived time conversion (MIT); linked (X509) |
+| Swift Crypto | [swift-crypto 5.2.0](https://github.com/apple/swift-crypto/tree/5.2.0), revision `b0b1963823fe828065ef49c09c8c9489f43cf7be` | Apache-2.0, with vendored BoringSSL `0226f30467f540a3f62ef48d453f93927da199b6`; linked (`Crypto` re-exports CryptoKit on Apple platforms; `_CryptoExtras` links BoringSSL) |
+| Swift ASN.1 | [swift-asn1 1.7.6](https://github.com/apple/swift-asn1/tree/1.7.6), revision `811e7af3a1829600a9bc34e03ff70d2e849c28c7` | Apache-2.0; linked |
 | Swift Atomics | [swift-atomics 1.3.1](https://github.com/apple/swift-atomics/tree/1.3.1), revision `0442cb5a3f98ab802acb777929fdb446bda11a34` | Apache-2.0 with the Swift Runtime Library Exception; linked through SwiftNIO |
 | Swift Collections | [swift-collections 1.7.1](https://github.com/apple/swift-collections/tree/1.7.1), revision `98ef3c98609a1e31b7e157b5b619579001a789d6` | Apache-2.0 with the Swift Runtime Library Exception; linked through SwiftNIO |
 | Swift System | [swift-system 1.8.1](https://github.com/apple/swift-system/tree/1.8.1), revision `869129b7bf4ecc57b97d0193ad29690ca2134750` | Apache-2.0 with the Swift Runtime Library Exception; linked through SwiftNIO |
@@ -27,10 +27,8 @@ WebRTC is recorded in [WEBRTC.md](WEBRTC.md).
 | Xcode (build tool) | Xcode 27+ with iOS 27+ SDK on GitHub-hosted `xcode-27` (required by App Store Connect ITMS-90725) | build-time only |
 
 These are pinned compatible releases, not a claim that all are the newest. Each
-was at least two weeks old on 2026-10-13. `swift-crypto` stays on 4.x for
-compatibility with the Linux `swift:6.3.3-noble` contract image; portable code
-uses `derRepresentation`, never the removed `derBytes`, so a future upgrade to
-5.x stays mechanical.
+was at least two weeks old when pinned (2026-12-16 update via #96). Portable code
+uses `derRepresentation` rather than `derBytes`, matching `swift-crypto` 5.x.
 
 No package is modified. The six direct dependencies are declared with `exact:`
 versions in `apps/ios/MicDropKit/Package.swift`; transitive versions (swift-atomics,
