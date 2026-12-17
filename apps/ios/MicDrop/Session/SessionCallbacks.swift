@@ -20,6 +20,8 @@ struct SessionCallbacks {
     var onEnded: (StreamEnd) -> Void
     /// Remote-only `"Network: <label>[ · Restoring connection]"` line (`StreamReceiver.kt:1554-1566`).
     var onNetworkStatus: (String) -> Void
+    /// Independent host-side mute/deafen flags reported on `/status`. Sent on change only.
+    var onHostAudioState: (_ muted: Bool, _ deafened: Bool) -> Void
     /// Verified or automatically returned output selection.
     var onOutputSelection: (OutputSelection) -> Void
     /// Current output pause and speaker protection (`publishOutputState`).
@@ -41,6 +43,7 @@ struct SessionCallbacks {
         onPhase: @escaping (SessionPhase) -> Void,
         onEnded: @escaping (StreamEnd) -> Void,
         onNetworkStatus: @escaping (String) -> Void = { _ in },
+        onHostAudioState: @escaping (_ muted: Bool, _ deafened: Bool) -> Void = { _, _ in },
         onOutputSelection: @escaping (OutputSelection) -> Void = { _ in },
         onOutputState: @escaping (_ pause: OutputPause?, _ protectedSpeaker: Bool) -> Void = { _, _ in },
         onMicrophoneState: @escaping (_ muted: Bool, _ pending: Bool) -> Void = { _, _ in },
@@ -53,6 +56,7 @@ struct SessionCallbacks {
         self.onPhase = onPhase
         self.onEnded = onEnded
         self.onNetworkStatus = onNetworkStatus
+        self.onHostAudioState = onHostAudioState
         self.onOutputSelection = onOutputSelection
         self.onOutputState = onOutputState
         self.onMicrophoneState = onMicrophoneState

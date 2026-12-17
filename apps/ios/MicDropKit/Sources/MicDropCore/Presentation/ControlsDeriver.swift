@@ -290,9 +290,16 @@ public enum ControlsDeriver {
             r.statusText = input.saved.message
         } else if let mode {
             let shown = message.map { pausedStatus($0, reconnectOffered: reconnectOffered) }
+            let hostNotice =
+                current.active
+                ? hostAudioNotice(
+                    hostMuted: current.hostMuted, hostDeafened: current.hostDeafened,
+                    playbackActive: mode.hasPlayback && current.outputEnabled, microphoneActive: modeMicrophone)
+                : nil
             let lines: [String?] = [
                 current.destination,
                 current.networkStatus,
+                hostNotice,
                 (mode.hasPlayback && current.outputEnabled) ? current.outputPauseDetail : nil,
                 input.idleMessage ?? (current.phase == .playing ? nil : shown),
             ]
@@ -357,6 +364,18 @@ public enum ControlsDeriver {
         if mode != nil { return .ready }
         if input.idleMessage != nil { return .attention }
         return .ready
+    }
+
+    /// Status line describing independent host-side mute/deafen for active directions (`MainUiState.kt`).
+    public static func hostAudioNotice(
+        hostMuted: Bool, hostDeafened: Bool, playbackActive: Bool, microphoneActive: Bool
+    ) -> String? {
+        let muted = hostMuted && microphoneActive
+        let deafened = hostDeafened && playbackActive
+        if muted && deafened { return "Muted and deafened by computer" }
+        if muted { return "Muted by computer" }
+        if deafened { return "Deafened by computer" }
+        return nil
     }
 
     /// `canUsePhoneSpeaker()` (`MainActivity.kt:868-873`); also the guard of the status-card action.

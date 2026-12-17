@@ -69,7 +69,7 @@ Once `MICDROP_ANDROID_UPLOAD_*` secrets are configured in `release-signing`:
   ```text
   Stream PC audio & phone mic. Easy install, auto-updates; free on GitHub.
   ```
-- **Full Description (2,082 / 4,000 chars):**
+- **Full Description (2,337 / 4,000 chars):**
   ```text
   MicDrop streams desktop audio from your computer to your Android phone over local Wi-Fi and lets you send your phone or headset microphone back to your PC—with no account, cloud login, or subscription.
 
@@ -77,6 +77,7 @@ Once `MICDROP_ANDROID_UPLOAD_*` secrets are configured in `release-signing`:
   • PC to Phone (Listen): Hear Windows 11 desktop audio (plus experimental Linux and Apple Silicon Mac hosts) through your phone speaker, wired headphones, USB audio, or Bluetooth headphones.
   • Phone to PC (Talk): Route your phone or headset microphone into Discord, OBS, voice chat, games, or recording software using a standard desktop virtual audio cable.
   • Full Duplex (Both): Listen to desktop playback and talk back simultaneously over a single encrypted WebRTC session.
+  • Up to 4 Phones at Once: Connect up to four paired Android or iPhone devices to one desktop host—desktop audio fans out to every listener, unmuted microphones mix cleanly into one virtual cable, and the host can independently mute or deafen each device.
 
   DESIGNED FOR PRIVACY & CONTROL
   • Direct Local Pairing: Scan a one-time QR code or paste an invitation link from the open-source MicDrop desktop app, then approve the pairing on your computer.
@@ -141,9 +142,9 @@ You can also trigger `iPhone App Store screenshots` manually from the GitHub Act
   ```
 - **Primary Category:** `Music` (or `Utilities`)
 - **Secondary Category:** `Utilities` (or `Productivity`)
-- **Promotional Text (158 / 170 chars):**
+- **Promotional Text (153 / 170 chars):**
   ```text
-  Listen to Windows 11 desktop audio over Wi-Fi through your iPhone and headphones, or send your iPhone microphone back for Discord, OBS, calls, and recordings.
+  Stream desktop audio to up to 4 phones over Wi-Fi and mix microphones back to your PC with per-device mute and deafen—no accounts, ads, or subscriptions.
   ```
 - **Keywords (96 / 100 chars):**
   ```text
@@ -161,6 +162,7 @@ You can also trigger `iPhone App Store screenshots` manually from the GitHub Act
   • PC to Phone (Listen): Hear Windows 11 desktop audio (plus experimental Linux and Apple Silicon Mac hosts) through your iPhone speaker, wired/USB audio, AirPods, or Bluetooth headphones.
   • Phone to PC (Talk): Route your iPhone or headset microphone into Discord, OBS, voice chat, games, or recording software using a standard desktop virtual audio cable.
   • Full Duplex (Both): Listen to desktop playback and talk back simultaneously over a single encrypted WebRTC session.
+  • Up to 4 Phones at Once: Connect up to four paired iPhone or Android devices to one desktop host—desktop audio fans out to every listener, unmuted microphones mix cleanly into one virtual cable, and the host can independently mute or deafen each device.
 
   DESIGNED FOR PRIVACY & CONTROL
   • Direct Local Pairing: Scan a one-time QR code or paste an invitation link from the open-source MicDrop desktop app, then approve the pairing on your computer.

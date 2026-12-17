@@ -124,8 +124,8 @@ below **Device settings…** to toggle independent server-side microphone mute
 (blocks that phone's mic from entering the virtual cable) and desktop-audio
 deafen (sends silence to that phone) per device; active states appear as
 `[Muted]` and `[Deafened]` tags in the device list and persist in
-`desktop-v1.json` across restarts (unmodified mobile apps do not yet show a
-host-muted/deafened indicator).
+`desktop-v1.json` across restarts (updated Android and iPhone apps display
+**Muted by computer** / **Deafened by computer** in the status card while active).
 Pausing closes the transport; Paused is explicitly a last-reported state rather
 than proof the phone is reachable. Settings controls and live statistics are
 unavailable until it reconnects. Stale telemetry is never displayed as current.

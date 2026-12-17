@@ -277,6 +277,9 @@ class MicrophoneService : Service() {
                 onNetworkStatus = { message -> handler.post {
                     if (acceptReceiverUpdate(id) && state.update(id, networkStatus = message)) publish()
                 } },
+                onHostAudioState = { hostMuted, hostDeafened -> handler.post {
+                    if (acceptReceiverUpdate(id) && state.update(id, hostMuted = hostMuted, hostDeafened = hostDeafened)) publish()
+                } },
                 onMicrophoneState = { value, pending -> handler.post {
                     if (acceptReceiverUpdate(id) && state.token == id && state.view.phase !in listOf(SessionPhase.STOPPING, SessionPhase.PAUSING) &&
                         receiver?.microphoneMuteRequested() == value) {

@@ -431,7 +431,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			ICE            *rtc.ICEDelta        `json:"ice,omitempty"`
 			Continuous     *rtc.ICESnapshot     `json:"continuous_ice,omitempty"`
 			PhoneCommand   *phonecontrol.Update `json:"phone_control_command,omitempty"`
-		}{status, logState, sequence, outgoingICE, outgoingContinuous, s.phoneSettings.Command(s.now())})
+			HostMuted      bool                 `json:"host_muted,omitempty"`
+			HostDeafened   bool                 `json:"host_deafened,omitempty"`
+		}{status, logState, sequence, outgoingICE, outgoingContinuous, s.phoneSettings.Command(s.now()), s.hostMuted, s.hostDeafened})
 	case r.URL.Path == "/stop" && r.Method == http.MethodPost:
 		var request struct {
 			Reason      string                   `json:"reason"`

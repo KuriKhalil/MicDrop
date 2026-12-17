@@ -257,4 +257,32 @@ func TestHostAudioMuteAndDeafenAreIndependentAndPreservePhoneConsent(t *testing.
 	if len(list) != 1 || list[0].HostMuted || !list[0].HostDeafened {
 		t.Fatalf("PhoneStatuses = %+v", list)
 	}
+
+	// Verify GET /status includes host_muted / host_deafened (omitted when false).
+	getStatus := func() string {
+		r := httptest.NewRequest("GET", "https://192.168.1.2/status", nil)
+		r.Header.Set("X-Test-Client", "p1")
+		r.Header.Set("Authorization", "Bearer "+offer.Session)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != 200 {
+			t.Fatalf("GET /status = %d %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if body := getStatus(); !strings.Contains(body, `"host_deafened":true`) || strings.Contains(body, `"host_muted"`) {
+		t.Fatalf("unexpected /status when deafened only: %s", body)
+	}
+	if err := h.SetHostAudioMute("p1", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if body := getStatus(); !strings.Contains(body, `"host_muted":true`) || strings.Contains(body, `"host_deafened"`) {
+		t.Fatalf("unexpected /status when muted only: %s", body)
+	}
+	if err := h.SetHostAudioMute("p1", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if body := getStatus(); strings.Contains(body, `"host_muted"`) || strings.Contains(body, `"host_deafened"`) {
+		t.Fatalf("expected host audio flags omitted when false: %s", body)
+	}
 }

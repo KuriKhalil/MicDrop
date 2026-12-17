@@ -48,6 +48,7 @@ internal class StreamReceiver(
     wakeLockHeld: () -> Boolean? = { null },
     foregroundTypes: () -> Int? = { null },
     private val onNetworkStatus: (String) -> Unit = {},
+    private val onHostAudioState: (Boolean, Boolean) -> Unit = { _, _ -> },
     private val connectionPreferences: ConnectionPreferences = AppConnectionSettings.load(context),
     private val resume: SessionResume.Reason? = null,
     phoneControlBinding: PhoneControlBinding? = null
@@ -132,6 +133,8 @@ internal class StreamReceiver(
     @Volatile private var remoteStatusRequest: RemoteHttp? = null
     private var networkHandoffs = 0
     private var publishedNetworkStatus = ""
+    private var publishedHostMuted = false
+    private var publishedHostDeafened = false
     private var lastSignalingFailure: String? = null
     private val signalingRequestFailures = ArrayDeque<String>() // Worker-owned, fixed four-entry history.
     private var recoveryLocalGeneration = 0L
@@ -727,6 +730,12 @@ internal class StreamReceiver(
                 }
                 if (closed.get()) break
                 if (phoneControlEnabled) host.optJSONObject("phone_control_command")?.let { phoneControl?.receive(it) }
+                val hostMuted = host.optBoolean("host_muted")
+                val hostDeafened = host.optBoolean("host_deafened")
+                if (hostMuted != publishedHostMuted || hostDeafened != publishedHostDeafened) {
+                    publishedHostMuted = hostMuted; publishedHostDeafened = hostDeafened
+                    onHostAudioState(hostMuted, hostDeafened)
+                }
                 if (iceUpdate != null) acceptTrickle(host.getJSONObject("ice"), connection)
                 if (continuousUpdate != null) acceptContinuous(host.getJSONObject("continuous_ice"), connection)
                 if (body != null && delivery.enabled) {

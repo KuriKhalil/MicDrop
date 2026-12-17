@@ -152,8 +152,10 @@ macOS AppKit (`MicDrop.app`):
   a user-space HAL plugin like BlackHole 2ch on macOS, or a PipeWire/PulseAudio
   `module-null-sink` + `module-remap-source` pair on Linux); MicDrop does not
   install kernel audio drivers.
-- **One active stream at a time:** The desktop host runs while you are signed in
-  and awake, and accepts one active phone audio session at a time.
+- **Up to four active streams at a time:** The desktop host runs while you are
+  signed in and awake, and accepts up to four simultaneous paired phone audio
+  sessions (one per phone), with independent per-device **Mute** and **Deafen**
+  controls.
 - **Latency stats vs. physical delay:** In-app RTT and buffer counters show
   network/pipeline health, not acoustic speaker-to-ear latency (see
   [reducing PC-to-phone audio delay](https://maskarauder.com/guides/reduce-pc-to-phone-audio-latency/),

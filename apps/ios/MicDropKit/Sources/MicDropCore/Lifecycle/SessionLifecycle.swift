@@ -40,13 +40,16 @@ public struct SessionLifecycle: Equatable, Sendable {
     @discardableResult
     public mutating func update(
         _ id: String, phase: SessionPhase? = nil, message: String? = nil,
-        diagnostics: String? = nil, networkStatus: String? = nil
+        diagnostics: String? = nil, networkStatus: String? = nil,
+        hostMuted: Bool? = nil, hostDeafened: Bool? = nil
     ) -> Bool {
         guard token == id, view.active, view.phase != .stopping, view.phase != .pausing else { return false }
         if let phase { view.phase = phase }
         if let message { view.message = message }
         if let diagnostics { view.diagnostics = diagnostics }
         if let networkStatus { view.networkStatus = networkStatus }
+        if let hostMuted { view.hostMuted = hostMuted }
+        if let hostDeafened { view.hostDeafened = hostDeafened }
         return true
     }
 
@@ -91,6 +94,8 @@ public struct SessionLifecycle: Equatable, Sendable {
     ) -> Bool {
         guard token == id, view.active else { return false }
         if let diagnostics { view.diagnostics = diagnostics }
+        view.hostMuted = false
+        view.hostDeafened = false
         if view.phase == .pausing && !failed {
             view.phase = resumeOnFocus ? .interrupted : .paused
             view.message = message

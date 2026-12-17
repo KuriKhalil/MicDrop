@@ -1999,6 +1999,9 @@ open class MainActivity : ComponentActivity() {
             pendingOutputPermission != null -> "Allow Nearby devices access for the selected output, or Stop to cancel."
             savedState.pairing -> savedState.message
             mode != null -> listOf(current.destination, current.networkStatus,
+                hostAudioNotice(current.hostMuted, current.hostDeafened,
+                    playbackActive = mode.playback && current.outputEnabled,
+                    microphoneActive = mode.microphone).takeIf { current.active },
                 current.outputPause?.takeIf { mode.playback && current.outputEnabled }?.detail,
                 idleMessage ?: message.takeUnless { current.phase == SessionPhase.PLAYING }?.let { pausedStatus(it, reconnectOffered) })
                 .filterNotNull().filter { it.isNotBlank() }.joinToString("\n")

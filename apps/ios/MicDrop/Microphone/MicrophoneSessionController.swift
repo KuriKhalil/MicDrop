@@ -347,6 +347,9 @@ final class MicrophoneSessionController {
             onNetworkStatus: { [weak self] value in
                 MainActor.assumeIsolated { self?.receiverUpdate(id, network: value) }
             },
+            onHostAudioState: { [weak self] muted, deafened in
+                MainActor.assumeIsolated { self?.receiverUpdate(id, hostMuted: muted, hostDeafened: deafened) }
+            },
             onOutputSelection: { [weak self] selection in
                 MainActor.assumeIsolated {
                     guard let self, self.acceptsLiveCallback(id), self.outputSelection.acceptsUpdate(selection),
@@ -500,10 +503,13 @@ final class MicrophoneSessionController {
     }
 
     private func receiverUpdate(
-        _ id: String, message: String? = nil, diagnostics: String? = nil, network: String? = nil
+        _ id: String, message: String? = nil, diagnostics: String? = nil, network: String? = nil,
+        hostMuted: Bool? = nil, hostDeafened: Bool? = nil
     ) {
         guard acceptsCallback(id),
-            lifecycle.update(id, message: message, diagnostics: diagnostics, networkStatus: network)
+            lifecycle.update(
+                id, message: message, diagnostics: diagnostics, networkStatus: network,
+                hostMuted: hostMuted, hostDeafened: hostDeafened)
         else { return }
         publish()
     }

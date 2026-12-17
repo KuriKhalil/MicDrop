@@ -47,7 +47,7 @@ established by those results.
   before making wider compatibility or performance claims.
 
 Intel macOS or Linux arm64 desktop targets, synchronized multi-phone playback
-(clock-aligned across speakers), a mobile UI indicator for host-side mute/deafen, a
+(clock-aligned across speakers), a
 bundled audio driver, and in-app auto-installers on macOS/Linux (beyond the
 built-in release update banner and verified Windows in-app installer updater)
 remain future decisions. First-party licensing is MPL-2.0: desktop hosts, source code, and

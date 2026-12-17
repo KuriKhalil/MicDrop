@@ -246,6 +246,11 @@ extension SessionController {
         if phoneControlEnabled, !isClosed, let command = exchange.response.object("phone_control_command") {
             try phoneControl?.receive(command)
         }
+        if !isClosed, host.hostMuted != publishedHostMuted || host.hostDeafened != publishedHostDeafened {
+            publishedHostMuted = host.hostMuted
+            publishedHostDeafened = host.hostDeafened
+            emitHostAudioState(muted: host.hostMuted, deafened: host.hostDeafened)
+        }
         if exchange.sentTrickle { try acceptTrickle(host.requireICE()) }
         if exchange.sentContinuous { try acceptContinuous(host.requireContinuousICE()) }
         if exchange.sentReport, let uploaded = exchange.uploaded, delivery?.enabled == true {

@@ -51,4 +51,47 @@ final class ConnectionFailureTests: XCTestCase {
         XCTAssertEqual(pairing, "Connecting securely to computer failed [HTTP_400].\n" + Self.badRequestDetail)
         XCTAssertEqual(ConnectionFailure.code(stage: .pairing, error: HTTPFailure(400)), "HTTP_400")
     }
+
+    func testHTTP423MentionsActiveSessionAndFourPhoneLimit() {
+        let detail = ConnectionFailure.httpDetail(status: 423, action: "Reconnect")
+        XCTAssertTrue(detail.contains("active session"), detail)
+        XCTAssertTrue(detail.contains("4-phone"), detail)
+        XCTAssertTrue(detail.contains("Reconnect"), detail)
+        XCTAssertFalse(ConnectionFailure.retryableStatus(HTTPFailure(423)))
+    }
+
+    func testHostStatusDecodesOptionalHostMuteAndDeafenFlags() throws {
+        let plain = HostStatus(try ControlJSON(bytes: Array("{\"state\":\"connected\"}".utf8)))
+        XCTAssertFalse(plain.hostMuted)
+        XCTAssertFalse(plain.hostDeafened)
+
+        let both = HostStatus(
+            try ControlJSON(bytes: Array("{\"state\":\"connected\",\"host_muted\":true,\"host_deafened\":true}".utf8)))
+        XCTAssertTrue(both.hostMuted)
+        XCTAssertTrue(both.hostDeafened)
+    }
+
+    func testHostAudioNoticeReflectsActiveDirectionsOnly() {
+        XCTAssertNil(
+            ControlsDeriver.hostAudioNotice(
+                hostMuted: false, hostDeafened: false, playbackActive: true, microphoneActive: true))
+        XCTAssertNil(
+            ControlsDeriver.hostAudioNotice(
+                hostMuted: true, hostDeafened: false, playbackActive: true, microphoneActive: false))
+        XCTAssertNil(
+            ControlsDeriver.hostAudioNotice(
+                hostMuted: false, hostDeafened: true, playbackActive: false, microphoneActive: true))
+        XCTAssertEqual(
+            ControlsDeriver.hostAudioNotice(
+                hostMuted: true, hostDeafened: false, playbackActive: true, microphoneActive: true),
+            "Muted by computer")
+        XCTAssertEqual(
+            ControlsDeriver.hostAudioNotice(
+                hostMuted: false, hostDeafened: true, playbackActive: true, microphoneActive: false),
+            "Deafened by computer")
+        XCTAssertEqual(
+            ControlsDeriver.hostAudioNotice(
+                hostMuted: true, hostDeafened: true, playbackActive: true, microphoneActive: true),
+            "Muted and deafened by computer")
+    }
 }
