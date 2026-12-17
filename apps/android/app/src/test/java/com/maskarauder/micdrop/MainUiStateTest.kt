@@ -41,6 +41,36 @@ class MainUiStateTest {
         assertTrue(canConnectFromIdle(idle = true, entered = "micdrop://pair/v1/example", savedAvailable = false, microphoneEnabled = true, microphoneReady = false))
     }
 
+    @Test fun pausedStatusNamesReconnectOnlyWhileThatButtonIsOffered() {
+        val paused = "Paused. Play reconnects to live audio."
+        val acknowledged = "\nWindows acknowledged Stop."
+        val hint = "Paused. Tap Reconnect here or Play in the media controls."
+        assertEquals(paused, PAUSED_MESSAGE)
+        assertEquals(hint, PAUSED_RECONNECT_STATUS)
+
+        assertEquals(hint + acknowledged, pausedStatus(paused + acknowledged, reconnectOffered = true))
+        assertEquals(hint, pausedStatus(paused, reconnectOffered = true))
+        // Connect for a pasted invitation, Connecting…, Resume listen & talk, or a disabled button.
+        assertEquals(paused + acknowledged, pausedStatus(paused + acknowledged, reconnectOffered = false))
+
+        val interrupted = "Interrupted. Will resume when Android returns audio focus (up to 5 minutes)."
+        assertEquals(interrupted, pausedStatus(interrupted, reconnectOffered = true))
+        assertEquals("Stopped.", pausedStatus("Stopped.", reconnectOffered = true))
+    }
+
+    @Test fun aManualOrRestoredPauseUsesTheTextTheStatusRuleLooksFor() {
+        val manual = SessionLifecycle()
+        manual.begin("first", "host")
+        manual.update("first", SessionPhase.PLAYING)
+        assertTrue(manual.pause("first", false))
+        assertEquals(PAUSED_MESSAGE, manual.view.message)
+
+        val restored = SessionLifecycle()
+        restored.restorePause("ticket")
+        assertEquals(SessionPhase.PAUSED, restored.view.phase)
+        assertEquals(PAUSED_MESSAGE, restored.view.message)
+    }
+
     @Test fun statusToneDifferentiatesReadyConnectedAndAttention() {
         assertEquals(StatusTone.READY, statusTone(
             local = false, pendingConnect = false, pendingPermission = false, pairing = false,

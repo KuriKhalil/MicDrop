@@ -324,6 +324,9 @@ public enum Strings {
     public static let statusMicrophonePermissionText = "Allow microphone access to continue, or Stop to cancel."
     public static let statusInputPermissionText = "Allow the requested permissions to change input, or Stop to cancel."
     public static let statusStopped = "Stopped."
+    /// A paused playback session while the action bar offers Reconnect. `SessionLifecycle.Messages.paused` names
+    /// only Play, which is a media control and not a button in the app.
+    public static let statusPausedReconnect = "Paused. Tap \(reconnect) here or Play in the media controls."
     /// Idle status text: `"<controls>\nConnect uses these options."`.
     public static func statusIdle(controls: String) -> String { controls + "\nConnect uses these options." }
 
