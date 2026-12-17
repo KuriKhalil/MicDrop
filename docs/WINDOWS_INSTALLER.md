@@ -106,7 +106,12 @@ confirmation does not stop the host.
 
 After an install, upgrade or repair, the last page offers **Start MicDrop**,
 checked by default. It opens the MicDrop window as the Start menu shortcut does;
-the host stays stopped until you start it. Silent runs never start the app.
+the host stays stopped until you start it. When an update from MicDrop's
+**Install update** interrupts a running host, MicDrop starts setup with
+`/RESUMEHOST=1`, and the box reads **Start MicDrop and its host again** instead:
+MicDrop starts in the notification area with the host running on its saved
+settings, as sign-in startup does. Silent runs never start the app, with or
+without that switch.
 
 Silent automation uses `/MAINTENANCE=upgrade`, `/MAINTENANCE=modify`, or
 `/MAINTENANCE=uninstall` together with the usual Inno silent flags. The default is
