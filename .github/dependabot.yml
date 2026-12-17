@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MPL-2.0
+# Weekly dependency update pull requests, one per ecosystem.
+#
+# A release has to be 14 days old before it is proposed, the age
+# third_party/IOS.md asks of Swift packages. Security updates are not held back.
+#
+# Dependabot changes manifests and lock files only. The records under
+# third_party/ (versions, revisions, notice texts) need a hand edit in the same
+# pull request. CI checks that for Swift packages only
+# (tools/check_swiftpm_pins.py); the Go and Android records can fall behind
+# their manifests without a failing check.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/store-artifact
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      go-modules:
+        patterns:
+          - "*"
+
+  - package-ecosystem: gradle
+    directory: /apps/android
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      android:
+        patterns:
+          - "*"
+
+  - package-ecosystem: swift
+    directory: /apps/ios/MicDropKit
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      swift-packages:
+        patterns:
+          - "*"

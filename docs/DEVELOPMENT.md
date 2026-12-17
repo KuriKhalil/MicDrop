@@ -755,7 +755,9 @@ evidence; any detection, scan error, unavailable scanner, failed update or faile
 positive control blocks the harness upload. Package SHA-256 hashes must also
 remain unchanged throughout the scan. The signature update is tried up to three
 times, 20 seconds apart, because a fresh runner sometimes cannot reach the update
-service yet or is still running another installation.
+service yet or is still running another installation. Defender's preferences are
+read up to six times, 10 seconds apart, because its service can report Running
+before it answers.
 
 The separate `windows-defender-scan` artifact retains the JSON result, file hashes,
 engine/platform/signature versions and scanner output for 30 days on `main` pushes,
