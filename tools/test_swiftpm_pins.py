@@ -10,17 +10,17 @@ from pathlib import Path
 from check_swiftpm_pins import check_compare, check_lock, load_pins, notice_headers
 
 ROOT = Path(__file__).resolve().parents[1]
-NIO = "21de5f08c1a166a6dd293d0e587ad977bf8dac5d"
-ASN1 = "3b6410f7dee09eb33cdd26260c5fd47fda19b0e2"
+NIO = "7b21dca05cdb80b9806b3000ccc375d3306544e5"
+ASN1 = "811e7af3a1829600a9bc34e03ff70d2e849c28c7"
 # 11 §3.2: every package the iPhone app resolves, with its pinned release commit.
 EXPECTED_PINS = {
-    "swift-asn1": ("1.7.3", ASN1),
+    "swift-asn1": ("1.7.6", ASN1),
     "swift-atomics": ("1.3.1", "0442cb5a3f98ab802acb777929fdb446bda11a34"),
-    "swift-certificates": ("1.21.0", "ff86b924ead66f853b8baf91f3c41926a8f36177"),
+    "swift-certificates": ("1.21.2", "ac5e08be49ab662815859ef1029b757fa857ae2c"),
     "swift-collections": ("1.7.1", "98ef3c98609a1e31b7e157b5b619579001a789d6"),
-    "swift-crypto": ("4.5.2", "da9d28d69ebe3894b18376c8f2395c2f37b8448f"),
-    "swift-nio": ("2.103.0", NIO),
-    "swift-nio-ssl": ("2.37.5", "322f3c2a4a21df31c84ca416bf65ee5e9059e440"),
+    "swift-crypto": ("5.2.0", "b0b1963823fe828065ef49c09c8c9489f43cf7be"),
+    "swift-nio": ("2.105.3", NIO),
+    "swift-nio-ssl": ("2.37.8", "e6f8ff479955f619238063b7897269997e739fa6"),
     "swift-nio-transport-services": ("1.28.0", "67787bb645a5e67d2edcdfbe48a216cc549222d5"),
     "swift-system": ("1.8.1", "869129b7bf4ecc57b97d0193ad29690ca2134750"),
 }
