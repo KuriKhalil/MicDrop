@@ -11,7 +11,7 @@ used. Only Android's explicit scan action requests camera permission.
 | Android QR decoding | [ZXing core 3.5.4](https://github.com/zxing/zxing/tree/zxing-3.5.4), Maven Central `com.google.zxing:core:3.5.4` | Apache-2.0; explicitly upgrades the camera library's older transitive core; same notices screen |
 | Activity result lifecycle | [AndroidX Activity 1.11.0](https://developer.android.com/jetpack/androidx/releases/activity#1.11.0), Google Maven `androidx.activity:activity:1.11.0` | Apache-2.0; same notices screen |
 | Media session lifecycle | [AndroidX Media3 Session 1.11.1](https://developer.android.com/jetpack/androidx/releases/media3#1.11.1), Google Maven `androidx.media3:media3-session:1.11.1` | Apache-2.0; same notices screen |
-| Kotlin runtime | [Kotlin Standard Library 2.2.21](https://github.com/JetBrains/kotlin/tree/v2.2.21), Maven Central `org.jetbrains.kotlin:kotlin-stdlib:2.2.21` | Apache-2.0; same notices screen |
+| Kotlin runtime | [Kotlin Standard Library 2.5.0](https://github.com/JetBrains/kotlin/tree/v2.5.0), Maven Central `org.jetbrains.kotlin:kotlin-stdlib:2.5.0` | Apache-2.0; same notices screen |
 
 These are pinned compatible releases, not a claim that all are the newest.
 Gradle resolves their AndroidX support dependencies through the existing official
