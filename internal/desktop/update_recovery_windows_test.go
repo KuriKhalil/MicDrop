@@ -632,7 +632,7 @@ func TestWindowsFailedInstallRecovery(t *testing.T) {
 	w.press(w.askToInstall(), boxYes)
 	w.failInstall()
 	// The error box is still open when the host is back.
-	if again := w.nextRun(); again != w.first {
+	if again := w.nextRun(); !again.Equal(w.first) {
 		t.Fatalf("host came back with %+v, want %+v", again, w.first)
 	}
 	w.press(w.box(w.failure.Error()), boxDismiss)
