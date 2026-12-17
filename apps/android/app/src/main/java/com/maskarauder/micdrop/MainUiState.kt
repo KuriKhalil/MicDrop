@@ -44,6 +44,22 @@ internal fun pausedStatus(message: String, reconnectOffered: Boolean): String =
     if (reconnectOffered && message.startsWith(PAUSED_MESSAGE)) PAUSED_RECONNECT_STATUS + message.removePrefix(PAUSED_MESSAGE)
     else message
 
+internal fun hostAudioNotice(
+    hostMuted: Boolean,
+    hostDeafened: Boolean,
+    playbackActive: Boolean,
+    microphoneActive: Boolean,
+): String? {
+    val muted = hostMuted && microphoneActive
+    val deafened = hostDeafened && playbackActive
+    return when {
+        muted && deafened -> "Muted and deafened by computer"
+        muted -> "Muted by computer"
+        deafened -> "Deafened by computer"
+        else -> null
+    }
+}
+
 internal fun statusTone(
     local: Boolean,
     pendingConnect: Boolean,

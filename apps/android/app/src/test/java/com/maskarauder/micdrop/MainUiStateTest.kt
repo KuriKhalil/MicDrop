@@ -71,6 +71,15 @@ class MainUiStateTest {
         assertEquals(PAUSED_MESSAGE, restored.view.message)
     }
 
+    @Test fun hostAudioNoticeReflectsActiveDirectionsOnly() {
+        assertNull(hostAudioNotice(hostMuted = false, hostDeafened = false, playbackActive = true, microphoneActive = true))
+        assertNull(hostAudioNotice(hostMuted = true, hostDeafened = false, playbackActive = true, microphoneActive = false))
+        assertNull(hostAudioNotice(hostMuted = false, hostDeafened = true, playbackActive = false, microphoneActive = true))
+        assertEquals("Muted by computer", hostAudioNotice(hostMuted = true, hostDeafened = false, playbackActive = true, microphoneActive = true))
+        assertEquals("Deafened by computer", hostAudioNotice(hostMuted = false, hostDeafened = true, playbackActive = true, microphoneActive = false))
+        assertEquals("Muted and deafened by computer", hostAudioNotice(hostMuted = true, hostDeafened = true, playbackActive = true, microphoneActive = true))
+    }
+
     @Test fun statusToneDifferentiatesReadyConnectedAndAttention() {
         assertEquals(StatusTone.READY, statusTone(
             local = false, pendingConnect = false, pendingPermission = false, pairing = false,

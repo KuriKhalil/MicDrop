@@ -653,6 +653,9 @@ final class PlaybackSessionController {
             onNetworkStatus: { [weak self] status in
                 MainActor.assumeIsolated { self?.receiverUpdate(id, networkStatus: status) }
             },
+            onHostAudioState: { [weak self] muted, deafened in
+                MainActor.assumeIsolated { self?.receiverUpdate(id, hostMuted: muted, hostDeafened: deafened) }
+            },
             onOutputSelection: { [weak self] selection in
                 MainActor.assumeIsolated { self?.receiverOutputSelection(id, selection) }
             },
@@ -663,10 +666,12 @@ final class PlaybackSessionController {
 
     private func receiverUpdate(
         _ id: String, message: String? = nil, diagnostics: String? = nil,
-        networkStatus: String? = nil
+        networkStatus: String? = nil, hostMuted: Bool? = nil, hostDeafened: Bool? = nil
     ) {
         guard !terminating,
-            lifecycle.update(id, message: message, diagnostics: diagnostics, networkStatus: networkStatus)
+            lifecycle.update(
+                id, message: message, diagnostics: diagnostics, networkStatus: networkStatus,
+                hostMuted: hostMuted, hostDeafened: hostDeafened)
         else { return }
         publish()
     }

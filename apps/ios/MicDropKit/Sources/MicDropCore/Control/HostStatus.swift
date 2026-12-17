@@ -32,6 +32,10 @@ public struct HostStatus: Sendable, Equatable {
     public let continuousICE: ControlJSON?
     /// `microphone_muted`, default **true** (`A/StreamReceiver.kt:730`).
     public let microphoneMuted: Bool
+    /// `host_muted` (omitted when false): independent host-side microphone mute.
+    public let hostMuted: Bool
+    /// `host_deafened` (omitted when false): independent host-side desktop-audio deafen.
+    public let hostDeafened: Bool
     /// `media_transport` object (`A/StreamReceiver.kt:755-758`).
     public let mediaTransport: ControlJSON?
     /// `bridge_frames_submitted` (`host.optLong(...)`, default 0; microphone diagnostics text,
@@ -52,6 +56,8 @@ public struct HostStatus: Sendable, Equatable {
         ice = json.object("ice")
         continuousICE = json.object("continuous_ice")
         microphoneMuted = json.bool("microphone_muted", default: true)
+        hostMuted = json.bool("host_muted")
+        hostDeafened = json.bool("host_deafened")
         mediaTransport = json.object("media_transport")
         bridgeFramesSubmitted = json.int64("bridge_frames_submitted", default: 0)
         self.json = json

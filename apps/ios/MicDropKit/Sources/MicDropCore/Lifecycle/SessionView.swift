@@ -21,6 +21,9 @@ public struct SessionView: Equatable, Sendable {
     public var outputPause: OutputPause?
     /// Remote-mode network line (`"Network: Wi-Fi"`, …), else `""`.
     public var networkStatus: String
+    /// Independent host-side mute/deafen flags reported on `/status`.
+    public var hostMuted: Bool
+    public var hostDeafened: Bool
     /// iOS: the session's Bluetooth route recovery window (Advanced, `SessionConfiguration.bluetoothRecoveryMs`),
     /// set by the owning controller once it configured a session; nil before, and the pause text then names no time.
     public var bluetoothRecoveryMs: Int64?
@@ -35,6 +38,8 @@ public struct SessionView: Equatable, Sendable {
         outputSelection: OutputSelection = OutputSelection(),
         outputPause: OutputPause? = nil,
         networkStatus: String = "",
+        hostMuted: Bool = false,
+        hostDeafened: Bool = false,
         bluetoothRecoveryMs: Int64? = nil
     ) {
         self.phase = phase
@@ -46,6 +51,8 @@ public struct SessionView: Equatable, Sendable {
         self.outputSelection = outputSelection
         self.outputPause = outputPause
         self.networkStatus = networkStatus
+        self.hostMuted = hostMuted
+        self.hostDeafened = hostDeafened
         self.bluetoothRecoveryMs = bluetoothRecoveryMs
     }
 

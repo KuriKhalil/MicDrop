@@ -37,6 +37,7 @@ class ConnectionFailureTest {
     @Test fun explainsBusyWithoutInvalidatingSavedConnection() {
         val message = ConnectionFailure.describe(ConnectionStage.PAIRING, HttpFailure(423))
         assertTrue(message.contains("active session"))
+        assertTrue(message.contains("4-phone"))
         assertTrue(message.contains("Reconnect"))
         assertFalse(message.contains("Restart"))
     }

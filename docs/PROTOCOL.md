@@ -153,7 +153,10 @@ unmuted state changes and discards the partial 10 ms block before acknowledging
 `{"ok":true,"muted":true|false}`. When the host has independently muted that
 phone, the host enforces `effective_muted = phone_muted || host_muted` while
 acknowledging the phone's requested `muted` boolean so unmodified mobile clients
-remain compatible; phone consent (`phone_muted`) is never bypassed. The decoder
+remain compatible; phone consent (`phone_muted`) is never bypassed. `GET`/`POST
+/status` replies include optional `host_muted` and `host_deafened` booleans
+(omitted when `false`) so mobile clients can show when the computer has muted or
+deafened the device. The decoder
 continues to pull silence while muted rather than building an application queue.
 Controls do not renew the status heartbeat. Bridge failure ends this session;
 the listener and durable pairing remain reusable after cleanup.

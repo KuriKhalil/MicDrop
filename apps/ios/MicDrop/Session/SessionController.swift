@@ -116,6 +116,8 @@ final class SessionController: StreamReceiving, @unchecked Sendable {
     var networkHandoffs = 0
     /// Last `onNetworkStatus` text (published only on change).
     var publishedNetworkStatus = ""
+    var publishedHostMuted = false
+    var publishedHostDeafened = false
     /// Periodic report delivery state, created after `/offer`.
     var delivery: ReportDelivery? = nil
     /// Offer capability flags.
@@ -483,6 +485,11 @@ final class SessionController: StreamReceiving, @unchecked Sendable {
     func emitNetworkStatus(_ text: String) {
         let callback = callbacks.onNetworkStatus
         DispatchQueue.main.async { callback(text) }
+    }
+
+    func emitHostAudioState(muted: Bool, deafened: Bool) {
+        let callback = callbacks.onHostAudioState
+        DispatchQueue.main.async { callback(muted, deafened) }
     }
 
     func emitOutputSelection(_ selection: OutputSelection) {

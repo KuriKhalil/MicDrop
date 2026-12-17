@@ -32,7 +32,8 @@ internal data class SessionView(val phase: SessionPhase = SessionPhase.IDLE,
     val message: String = "Ready. Choose your output in Android’s media controls.",
     val diagnostics: String? = null, val destination: String = "", val failureId: String? = null,
     val outputEnabled: Boolean = true, val outputSelection: OutputSelection = OutputSelection(),
-    val outputPause: OutputPause? = null, val networkStatus: String = "") {
+    val outputPause: OutputPause? = null, val networkStatus: String = "",
+    val hostMuted: Boolean = false, val hostDeafened: Boolean = false) {
     val active: Boolean get() = phase in listOf(SessionPhase.CONNECTING, SessionPhase.PLAYING,
         SessionPhase.RECOVERING, SessionPhase.ROUTE_RECOVERING, SessionPhase.SWITCHING, SessionPhase.PAUSING, SessionPhase.STOPPING)
     val busy: Boolean get() = active || phase == SessionPhase.INTERRUPTED
@@ -68,10 +69,11 @@ internal class SessionLifecycle(initial: SessionView = SessionView()) {
         return true
     }
     fun update(id: String, phase: SessionPhase? = null, message: String? = null, diagnostics: String? = null,
-        networkStatus: String? = null): Boolean {
+        networkStatus: String? = null, hostMuted: Boolean? = null, hostDeafened: Boolean? = null): Boolean {
         if (token != id || !view.active || view.phase in listOf(SessionPhase.STOPPING, SessionPhase.PAUSING)) return false
         view = view.copy(phase = phase ?: view.phase, message = message ?: view.message,
-            diagnostics = diagnostics ?: view.diagnostics, networkStatus = networkStatus ?: view.networkStatus)
+            diagnostics = diagnostics ?: view.diagnostics, networkStatus = networkStatus ?: view.networkStatus,
+            hostMuted = hostMuted ?: view.hostMuted, hostDeafened = hostDeafened ?: view.hostDeafened)
         return true
     }
     fun setDestination(id: String, destination: String) {
@@ -91,7 +93,7 @@ internal class SessionLifecycle(initial: SessionView = SessionView()) {
     }
     fun finish(id: String, message: String, failed: Boolean = false, diagnostics: String? = null): Boolean {
         if (token != id || !view.active) return false
-        view = view.copy(diagnostics = diagnostics ?: view.diagnostics)
+        view = view.copy(diagnostics = diagnostics ?: view.diagnostics, hostMuted = false, hostDeafened = false)
         if (view.phase == SessionPhase.PAUSING && !failed) {
             view = view.copy(phase = if (resumeOnFocus) SessionPhase.INTERRUPTED else SessionPhase.PAUSED, message = message)
         } else {

@@ -282,6 +282,9 @@ class PlaybackService : MediaLibraryService() {
                 wakeLockHeld = { wakeLock?.isHeld ?: false }, foregroundTypes = { foregroundServiceType },
                 onNetworkStatus = { message -> handler.post {
                     if (!destroyed && sessionState.update(id, networkStatus = message)) publish()
+                } },
+                onHostAudioState = { muted, deafened -> handler.post {
+                    if (!destroyed && sessionState.update(id, hostMuted = muted, hostDeafened = deafened)) publish()
                 } })
             publish(); receiver?.start()
         } catch (_: Exception) {
