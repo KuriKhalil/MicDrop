@@ -6,12 +6,13 @@ plugins {
 
 // Exercise the actual app's security code on an x86_64 Android emulator without
 // packaging the arm64-only WebRTC engine. This APK is test-only, never shipped.
-val syncPairingSources by tasks.registering(Sync::class) {
+val pairingSourcesDir = layout.buildDirectory.dir("generated/pairing").get().asFile
+val syncPairingSources = tasks.register<Sync>("syncPairingSources") {
   from("../app/src/main/java") {
     include(listOf("AndroidIdentity", "PublicIdentity", "LanInvitation", "LanNetwork", "LanRecovery", "PairingClient", "ConnectionFailure", "ConnectionPreferences", "SignalingFailure", "SignalingRoute", "LocalProbe", "RemoteConnection", "RemoteHttp", "RemoteTunnel", "EngineStream", "OfferAttempt", "SessionResume", "PhoneControl", "TrickleIce", "ContinuousIce", "TurnTlsTrust")
       .map { "com/maskarauder/micdrop/$it.kt" })
   }
-  into(layout.buildDirectory.dir("generated/pairing"))
+  into(pairingSourcesDir)
 }
 
 android {
@@ -28,7 +29,7 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
-  sourceSets.getByName("main").java.srcDir(layout.buildDirectory.dir("generated/pairing"))
+  sourceSets.getByName("main").java.directories.add(pairingSourcesDir.absolutePath)
 }
 
 kotlin {

@@ -92,12 +92,12 @@ kotlin {
   }
 }
 
-val projectLicenseAssets = layout.buildDirectory.dir("generated/project-license-assets")
-val syncProjectLicenses by tasks.registering(Sync::class) {
+val projectLicenseAssets = layout.buildDirectory.dir("generated/project-license-assets").get().asFile
+val syncProjectLicenses = tasks.register<Sync>("syncProjectLicenses") {
   from(rootProject.file("../../LICENSE"), rootProject.file("../../NOTICE"))
   into(projectLicenseAssets)
 }
-android.sourceSets.getByName("main").assets.srcDir(projectLicenseAssets)
+android.sourceSets.getByName("main").assets.directories.add(projectLicenseAssets.absolutePath)
 tasks.named("preBuild") { dependsOn(syncProjectLicenses) }
 
 dependencies {
