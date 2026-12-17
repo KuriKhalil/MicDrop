@@ -17,7 +17,11 @@ const (
 	Ready                 = "micdrop-tls-v1 ready"
 	MaxFrameBytes         = 64 * 1024
 	MaxBytesPerDirection  = 64 * 1024 * 1024
-	MaxConnectionsPerRole = 4
+	MaxConnectionsPerRole = 8
+	RequestBurst          = 24
+	RequestRatePerSecond  = 12
+	ICEBurst              = 8
+	ICERatePerSecond      = 4.0 / 30
 )
 
 type bucket struct {
@@ -95,7 +99,7 @@ func New(config Config) (*Server, error) {
 	for _, r := range config.Routes {
 		state := &routeState{}
 		for role, token := range []string{r.HostToken, r.ClientToken} {
-			s.principals[sha256.Sum256([]byte(token))] = &principal{route: state, role: role, requests: newBucket(10, 5), ice: newBucket(2, 1.0/30)}
+			s.principals[sha256.Sum256([]byte(token))] = &principal{route: state, role: role, requests: newBucket(RequestBurst, RequestRatePerSecond), ice: newBucket(ICEBurst, ICERatePerSecond)}
 		}
 	}
 	return s, nil

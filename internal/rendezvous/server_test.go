@@ -244,7 +244,7 @@ func TestCredentialIssuanceExpiryAndRateLimits(t *testing.T) {
 	c.TURN = &TURNConfig{URLs: []string{"turn:relay.example:3478?transport=udp"}, SharedSecret: NewToken()}
 	_, h := testService(t, c, func(s *Server) { s.now = timeFixture })
 	var previous string
-	for range 2 {
+	for range ICEBurst {
 		resp := request(t, h, "/v1/ice", c.Routes[0].ClientToken)
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()

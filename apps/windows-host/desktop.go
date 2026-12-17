@@ -19,8 +19,9 @@ import (
 )
 
 type desktopStream struct {
-	Commands <-chan desktop.Command
-	Emit     func(desktop.Event)
+	Commands    <-chan desktop.Command
+	Emit        func(desktop.Event)
+	DeviceAudio map[string]session.HostAudioState
 }
 
 func (d *desktopStream) emit(event desktop.Event) {
@@ -51,6 +52,16 @@ func (d *desktopStream) command(command desktop.Command, manager *pairing.Manage
 			d.emit(desktop.Event{Kind: "phone_settings_error", PhoneKey: command.Value, Session: command.Session, Message: err.Error()})
 		} else {
 			d.emit(desktop.Event{Kind: "phone_settings_queued", PhoneKey: command.Value, Session: command.Session})
+		}
+		return
+	case "device_audio":
+		if command.Value == "" || command.Audio == nil {
+			err = errors.New("no device audio state was supplied")
+		} else {
+			err = control.SetHostAudioMute(command.Value, command.Audio.Muted, command.Audio.Deafened)
+		}
+		if err != nil {
+			d.emit(desktop.Event{Kind: "message", Message: err.Error()})
 		}
 		return
 	case "pair":
@@ -179,8 +190,17 @@ func desktopBackend(directory string) desktop.Backend {
 			if settings.Remote {
 				args = append(args, "--remote")
 			}
+			var initialAudio map[string]session.HostAudioState
+			if len(settings.DeviceAudio) > 0 {
+				initialAudio = make(map[string]session.HostAudioState, len(settings.DeviceAudio))
+				for key, audio := range settings.DeviceAudio {
+					if audio.Muted || audio.Deafened {
+						initialAudio[key] = session.HostAudioState{Muted: audio.Muted, Deafened: audio.Deafened}
+					}
+				}
+			}
 			output := &desktopErrors{}
-			code := runStreamControlled(ctx, args, io.Discard, output, &desktopStream{Commands: commands, Emit: emit})
+			code := runStreamControlled(ctx, args, io.Discard, output, &desktopStream{Commands: commands, Emit: emit, DeviceAudio: initialAudio})
 			if code != 0 {
 				return fmt.Errorf("host stopped: %s", strings.TrimSpace(output.text))
 			}

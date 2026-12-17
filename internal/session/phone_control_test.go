@@ -60,7 +60,7 @@ func phoneControlClaim(t *testing.T, h *Host, client string, enabled bool) (stri
 	if w := microphoneCall(h, client, "/answer", offer.Session, `{"version":3,"sdp":"answer"}`); w.Code != 200 {
 		t.Fatal("answer", w.Code, w.Body.String())
 	}
-	return offer.Session, h.active
+	return offer.Session, h.active[client]
 }
 
 func settingsBody(snapshot *phonecontrol.Snapshot) string {

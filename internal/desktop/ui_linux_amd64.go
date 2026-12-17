@@ -628,7 +628,7 @@ func (u *desktopWindow) show() {
 }
 
 func (u *desktopWindow) preferences() (Settings, error) {
-	s := u.settings
+	s := u.settings.Clone()
 	selection := uiComboSelected(idNetwork)
 	if selection >= 0 && selection < len(u.networks) {
 		s.Interface = u.networks[selection].Interface

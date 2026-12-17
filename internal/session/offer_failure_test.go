@@ -38,7 +38,7 @@ func TestOfferFailureRetainsGatheringBeforeClosingAndAllowsAnotherSession(t *tes
 				return Resources{Peer: &cyclePeer{}}, nil
 			}
 			h.mu.Lock()
-			current = h.active
+			current = h.active[""]
 			h.mu.Unlock()
 			return Resources{Peer: peer, Log: log}, nil
 		})

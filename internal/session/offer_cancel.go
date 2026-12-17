@@ -75,9 +75,9 @@ func (h *Host) cancelOffer(w http.ResponseWriter, r *http.Request, client string
 		}
 		h.cancelledOffers[key] = h.now().Add(cancelledOfferTTL)
 	}
-	current := h.active
+	current := h.active[client]
 	ready := false
-	if current != nil && current.client == client && current.attempt == nonce {
+	if current != nil && current.attempt == nonce {
 		current.cancelled = true
 		ready = current.server != nil
 	}

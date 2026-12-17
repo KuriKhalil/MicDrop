@@ -30,6 +30,8 @@ type PhoneStatus struct {
 	Report            *diagnostics.AndroidReport
 	ReportAt          time.Time
 	UpdatedAt         time.Time
+	HostMuted         bool
+	HostDeafened      bool
 }
 
 func clonePhoneReport(report *diagnostics.AndroidReport) *diagnostics.AndroidReport {
@@ -50,33 +52,54 @@ func clonePhoneReport(report *diagnostics.AndroidReport) *diagnostics.AndroidRep
 }
 
 func (h *Host) PhoneStatus() *PhoneStatus {
+	list := h.PhoneStatuses()
+	if len(list) == 0 {
+		return nil
+	}
+	return &list[0]
+}
+
+func (h *Host) PhoneStatuses() []PhoneStatus {
 	h.mu.Lock()
-	current := h.active
-	if h.closed != "" || current == nil || current.server == nil {
+	if h.closed != "" {
 		h.mu.Unlock()
 		return nil
 	}
-	s, client, sessionID := current.server, current.client, current.resources.ID
+	sessions := h.snapshotReadyLocked()
 	h.mu.Unlock()
-	if h.authority != nil && !h.authority.Allowed(client) {
-		return nil
+	var results []PhoneStatus
+	for _, current := range sessions {
+		client := current.client
+		if h.authority != nil && !h.authority.Allowed(client) {
+			continue
+		}
+		s := current.server
+		s.mu.Lock()
+		if s.stopped {
+			s.mu.Unlock()
+			continue
+		}
+		control, pending, message := s.phoneSettings.View(s.now())
+		hostMuted, hostDeafened := s.hostMuted, s.hostDeafened
+		report := clonePhoneReport(s.phoneReport)
+		reportAt, updatedAt := s.phoneReportAt, s.lastSeen
+		negotiated := s.phoneControl
+		s.mu.Unlock()
+		results = append(results, PhoneStatus{
+			Client: client, Session: current.resources.ID, Control: control, ControlNegotiated: negotiated,
+			Pending: pending, Message: message, Report: report, ReportAt: reportAt, UpdatedAt: updatedAt,
+			HostMuted: hostMuted, HostDeafened: hostDeafened,
+		})
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopped {
-		return nil
-	}
-	control, pending, message := s.phoneSettings.View(s.now())
-	return &PhoneStatus{Client: client, Session: sessionID, Control: control, ControlNegotiated: s.phoneControl, Pending: pending, Message: message,
-		Report: clonePhoneReport(s.phoneReport), ReportAt: s.phoneReportAt, UpdatedAt: s.lastSeen}
+	return results
 }
 
 // QueuePhoneSettings targets an authenticated identity and the current media
 // session. No command is retained by Host or carried into a later connection.
 func (h *Host) QueuePhoneSettings(client string, sessionID uint64, edit phonecontrol.Edit) (string, error) {
 	h.mu.Lock()
-	current := h.active
-	if h.authority == nil || client == "" || sessionID == 0 || h.closed != "" || current == nil || current.server == nil || current.client != client || current.resources.ID != sessionID {
+	current := h.active[client]
+	if h.authority == nil || client == "" || sessionID == 0 || h.closed != "" || current == nil || current.server == nil || current.resources.ID != sessionID {
 		h.mu.Unlock()
 		return "", errors.New("that phone is not currently connected")
 	}

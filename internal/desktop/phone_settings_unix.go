@@ -123,7 +123,7 @@ func (u *desktopWindow) reloadPhoneSettings() {
 func (u *desktopWindow) loadPhoneSettings(device DeviceConnection) {
 	e := u.phoneEditor
 	e.snapshot = phonecontrol.CloneSnapshot(device.Settings)
-	e.session = u.controller.Snapshot().Session
+	e.session = device.Session
 	e.stale = false
 	e.lastAck = ""
 	if e.snapshot != nil && e.snapshot.Ack != nil {
@@ -253,7 +253,7 @@ func (u *desktopWindow) updatePhoneEditor(state Snapshot) {
 	device, found := deviceByKey(state, e.key)
 	unavailable := phoneSettingsUnavailableMessage(device, found, time.Now())
 	available := unavailable == ""
-	if e.awaiting && e.session != state.Session {
+	if e.awaiting && (device.Session == 0 || e.session != device.Session) {
 		e.awaiting = false
 		e.stale = true
 	}
@@ -270,7 +270,7 @@ func (u *desktopWindow) updatePhoneEditor(state Snapshot) {
 		u.loadPhoneSettings(device)
 		return
 	}
-	stale := e.stale || e.session != state.Session || e.snapshot == nil || device.Settings == nil || device.Settings.Revision != e.snapshot.Revision
+	stale := e.stale || device.Session == 0 || e.session != device.Session || e.snapshot == nil || device.Settings == nil || device.Settings.Revision != e.snapshot.Revision
 	message := "Only this setting is sent; mic consent and phone permissions stay on the phone."
 	switch {
 	case !available:
@@ -300,7 +300,8 @@ func (u *desktopWindow) applyPhoneSetting() {
 		return
 	}
 	state := u.controller.Snapshot()
-	if e.session != state.Session || e.key != state.PhoneKey {
+	device, found := deviceByKey(state, e.key)
+	if !found || device.Session == 0 || e.session != device.Session {
 		e.stale = true
 		u.updatePhoneEditor(state)
 		return
@@ -342,7 +343,7 @@ func (u *desktopWindow) applyPhoneSetting() {
 		uiSetText(idPhoneSettingsStatus, err.Error())
 		return
 	}
-	device, _ := deviceByKey(u.controller.Snapshot(), e.key)
+	device, _ = deviceByKey(u.controller.Snapshot(), e.key)
 	e.awaiting = true
 	e.queuedAt = time.Now()
 	e.baselineMessage = device.SettingsMessage

@@ -11,7 +11,7 @@ import (
 func TestSettingsSurviveUpgradeWithoutCredentials(t *testing.T) {
 	dir := t.TempDir()
 	s, err := LoadSettings(dir)
-	if err != nil || s != Defaults() {
+	if err != nil || !s.Equal(Defaults()) {
 		t.Fatal(s, err)
 	}
 	s.Interface = "Ethernet"
@@ -23,7 +23,7 @@ func TestSettingsSurviveUpgradeWithoutCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := LoadSettings(dir)
-	if err != nil || got != s {
+	if err != nil || !got.Equal(s) {
 		t.Fatal(got, err)
 	}
 	s.Notifications = false
@@ -34,7 +34,7 @@ func TestSettingsSurviveUpgradeWithoutCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = LoadSettings(dir)
-	if err != nil || got != s {
+	if err != nil || !got.Equal(s) {
 		t.Fatal(got, err)
 	}
 	for _, content := range []string{`{"version":2}`, `{"version":1,"port":9844,"token":"secret"}`, `{"version":1,"port":9844} {}`, `broken`} {
@@ -162,7 +162,7 @@ func TestDirectoryUsesPersistentStorageRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := LoadSettings(dir)
-	if err != nil || loaded != saved {
+	if err != nil || !loaded.Equal(saved) {
 		t.Fatalf("cache cleanup lost desktop settings: got=%+v err=%v", loaded, err)
 	}
 }

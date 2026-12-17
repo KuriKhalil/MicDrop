@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ type Command struct {
 	Action, Value string
 	Session       uint64
 	Settings      *phonecontrol.Edit
+	Audio         *DeviceAudioState
 }
 type Phone struct{ Name, Key string }
 type Pending struct{ ID, Name, Key string }
@@ -31,6 +33,7 @@ type Event struct {
 	Pending      Pending
 	Phones       []Phone
 	Connection   *DeviceConnection
+	Audio        *DeviceAudioState
 }
 type Backend struct {
 	Run           func(context.Context, Settings, <-chan Command, func(Event)) error
@@ -62,28 +65,56 @@ type Snapshot struct {
 	Revision     uint64
 }
 
+// HasActiveSession reports whether any phone currently has an active or
+// initializing media session (paused/interrupted phones do not).
+func (s Snapshot) HasActiveSession() bool {
+	if s.Session != 0 {
+		return true
+	}
+	for _, conn := range s.Connections {
+		if conn.Session != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+type sessionState struct {
+	key            string
+	state          string
+	connected      bool
+	interrupted    bool
+	resuming       bool
+	settingsQueued bool
+}
+
 // Controller serializes host ownership. Stop cancels immediately, but a new
 // Start cannot run until the old host has closed media, listeners and its lock.
 // Host callbacks never call Win32 or wait for the UI thread.
 type Controller struct {
-	mu             sync.Mutex
-	backend        Backend
-	state          Snapshot
-	generation     uint64
-	cancel         context.CancelFunc
-	done           chan struct{}
-	commands       chan Command
-	notices        []Notice
-	connected      bool
-	interrupted    bool
-	pausedPhone    string
-	resuming       bool
-	connections    map[string]DeviceConnection
-	settingsQueued bool
+	mu          sync.Mutex
+	backend     Backend
+	state       Snapshot
+	generation  uint64
+	cancel      context.CancelFunc
+	done        chan struct{}
+	commands    chan Command
+	notices     []Notice
+	sessions    map[uint64]*sessionState
+	paused      map[string]bool
+	connections map[string]DeviceConnection
+	deviceAudio map[string]DeviceAudioState
 }
 
 func NewController(backend Backend) *Controller {
-	return &Controller{backend: backend, state: Snapshot{Phase: "stopped", Status: "Stopped"}, connections: make(map[string]DeviceConnection)}
+	return &Controller{
+		backend:     backend,
+		state:       Snapshot{Phase: "stopped", Status: "Stopped"},
+		sessions:    make(map[uint64]*sessionState),
+		paused:      make(map[string]bool),
+		connections: make(map[string]DeviceConnection),
+		deviceAudio: make(map[string]DeviceAudioState),
+	}
 }
 func (c *Controller) Snapshot() Snapshot {
 	c.mu.Lock()
@@ -110,10 +141,136 @@ func (c *Controller) notice(title, message string, warning bool) {
 	}
 	c.notices = append(c.notices, Notice{title, message, warning})
 }
+func (c *Controller) setDeviceAudioLocked(key string, audio DeviceAudioState) {
+	if key == "" {
+		return
+	}
+	if !audio.Muted && !audio.Deafened {
+		delete(c.deviceAudio, key)
+	} else {
+		if c.deviceAudio == nil {
+			c.deviceAudio = make(map[string]DeviceAudioState)
+		}
+		c.deviceAudio[key] = audio
+	}
+	if row, ok := c.connections[key]; ok {
+		row.HostMuted = audio.Muted
+		row.HostDeafened = audio.Deafened
+		c.connections[key] = row
+	}
+}
+
+// SyncDeviceAudio updates the cached per-device server-side mute/deafen state
+// without requiring the host to be running.
+func (c *Controller) SyncDeviceAudio(key string, audio DeviceAudioState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.setDeviceAudioLocked(key, audio)
+	c.state.Revision++
+}
+
+func (c *Controller) phoneName(key string) string {
+	if key == "" {
+		return ""
+	}
+	for _, phone := range c.state.Phones {
+		if phone.Key == key && phone.Name != "" && phone.Name != "Paired phone" {
+			return phone.Name
+		}
+	}
+	if row, ok := c.connections[key]; ok && row.Name != "" && row.Name != "Paired phone" {
+		return row.Name
+	}
+	return ""
+}
+
+func (c *Controller) refreshAggregate(focusSession uint64, focusKey, endState string) {
+	if len(c.sessions) > 0 {
+		connected, reconnecting := 0, 0
+		for _, sess := range c.sessions {
+			switch sess.state {
+			case "connected":
+				connected++
+			case "reconnecting":
+				reconnecting++
+			}
+		}
+		switch {
+		case connected == 1:
+			c.state.SessionState = "connected"
+			c.state.Status = "Phone connected"
+		case connected > 1:
+			c.state.SessionState = "connected"
+			c.state.Status = fmt.Sprintf("%d phones connected", connected)
+		case reconnecting > 0:
+			c.state.SessionState = "reconnecting"
+			c.state.Status = "Restoring phone connection…"
+		default:
+			c.state.SessionState = "connecting"
+			c.state.Status = "Phone connecting…"
+		}
+		if focusSession != 0 {
+			if sess, ok := c.sessions[focusSession]; ok && (connected == 0 || sess.state == "connected") {
+				c.state.Session = focusSession
+				c.state.PhoneKey = sess.key
+				return
+			}
+		}
+		var bestID uint64
+		var bestKey string
+		for id, sess := range c.sessions {
+			if sess.state == c.state.SessionState && id >= bestID {
+				bestID, bestKey = id, sess.key
+			}
+		}
+		if bestID == 0 {
+			for id, sess := range c.sessions {
+				if id >= bestID {
+					bestID, bestKey = id, sess.key
+				}
+			}
+		}
+		c.state.Session = bestID
+		c.state.PhoneKey = bestKey
+		return
+	}
+	c.state.Session = 0
+	if endState == "paused" {
+		c.state.SessionState = "paused"
+		c.state.Status = "Phone paused"
+		c.state.PhoneKey = focusKey
+		return
+	}
+	if endState == "interrupted" {
+		c.state.SessionState = "interrupted"
+		c.state.Status = "Phone interrupted"
+		c.state.PhoneKey = focusKey
+		return
+	}
+	for _, row := range c.connectionSnapshot() {
+		if row.State == "paused" {
+			c.state.SessionState = "paused"
+			c.state.Status = "Phone paused"
+			c.state.PhoneKey = row.Key
+			return
+		}
+		if row.State == "interrupted" {
+			c.state.SessionState = "interrupted"
+			c.state.Status = "Phone interrupted"
+			c.state.PhoneKey = row.Key
+			return
+		}
+	}
+	c.state.SessionState = ""
+	c.state.Status = "Ready for a paired phone"
+	c.state.PhoneKey = ""
+}
+
 func (c *Controller) Start(settings Settings) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
+	settings = settings.Clone()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state.Phase != "stopped" {
@@ -122,17 +279,20 @@ func (c *Controller) Start(settings Settings) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	c.done = make(chan struct{})
-	c.commands = make(chan Command, 8)
+	c.commands = make(chan Command, 16)
 	c.generation++
 	generation := c.generation
 	c.state = Snapshot{Phase: "starting", Status: "Starting…", Revision: c.state.Revision + 1}
-	c.connected = false
-	c.interrupted = false
-	c.pausedPhone = ""
-	c.resuming = false
 	c.notices = nil
+	c.sessions = make(map[uint64]*sessionState)
+	c.paused = make(map[string]bool)
 	c.connections = make(map[string]DeviceConnection)
-	c.settingsQueued = false
+	c.deviceAudio = make(map[string]DeviceAudioState, len(settings.DeviceAudio))
+	for key, audio := range settings.DeviceAudio {
+		if audio.Muted || audio.Deafened {
+			c.deviceAudio[key] = audio
+		}
+	}
 	done, commands := c.done, c.commands
 	go func() {
 		err := c.backend.Run(ctx, settings, commands, func(event Event) { c.publish(generation, event) })
@@ -146,7 +306,6 @@ func (c *Controller) Start(settings Settings) error {
 		c.state.PhoneKey = ""
 		c.state.SessionState = ""
 		c.disconnectAll()
-		c.settingsQueued = false
 		c.state.Revision++
 		if err != nil && !stopping {
 			c.state.Message = err.Error()
@@ -184,14 +343,19 @@ func (c *Controller) Command(command Command) error {
 	if c.state.Phase != "ready" {
 		return errors.New("start the host before managing phones")
 	}
+	var settingsSession *sessionState
 	switch command.Action {
 	case "pair":
 	case "phone_settings":
-		if command.Session != 0 && command.Session != c.state.Session {
+		row, ok := c.connections[command.Value]
+		if !ok || row.Session == 0 || row.State != "connected" || row.UpdatedAt.IsZero() || time.Since(row.UpdatedAt) > 10*time.Second {
+			return errors.New("connect the selected phone before changing its settings")
+		}
+		if command.Session != 0 && command.Session != row.Session {
 			return errors.New("the phone connection changed; reload its settings before saving")
 		}
-		row, ok := c.connections[command.Value]
-		if !ok || command.Value != c.state.PhoneKey || c.state.Session == 0 || row.State != "connected" || row.UpdatedAt.IsZero() || time.Since(row.UpdatedAt) > 10*time.Second {
+		sess, hasSession := c.sessions[row.Session]
+		if !hasSession || sess.key != command.Value {
 			return errors.New("connect the selected phone before changing its settings")
 		}
 		if row.SettingsPending {
@@ -209,7 +373,27 @@ func (c *Controller) Command(command Command) error {
 			copy.Changes[key] = append(json.RawMessage(nil), value...)
 		}
 		command.Settings = &copy
-		command.Session = c.state.Session
+		command.Session = row.Session
+		settingsSession = sess
+	case "device_audio":
+		if command.Value == "" || command.Audio == nil {
+			return errors.New("select a paired phone")
+		}
+		_, inConnections := c.connections[command.Value]
+		found := inConnections
+		if !found {
+			for _, p := range c.state.Phones {
+				if p.Key == command.Value {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return errors.New("select a paired phone")
+		}
+		copy := *command.Audio
+		command.Audio = &copy
 	case "approve", "reject":
 		if command.Value == "" || c.state.Pending.ID != command.Value || !time.Now().Before(c.state.Expires) {
 			return errors.New("that pairing request is no longer current")
@@ -230,11 +414,14 @@ func (c *Controller) Command(command Command) error {
 	select {
 	case c.commands <- command:
 		if command.Action == "phone_settings" {
-			c.settingsQueued = true
+			settingsSession.settingsQueued = true
 			row := c.connections[command.Value]
 			row.SettingsPending = true
 			row.SettingsMessage = "Waiting for the phone to confirm…"
 			c.connections[command.Value] = row
+			c.state.Revision++
+		} else if command.Action == "device_audio" {
+			c.setDeviceAudioLocked(command.Value, *command.Audio)
 			c.state.Revision++
 		}
 		return nil
@@ -257,27 +444,37 @@ func (c *Controller) publish(generation uint64, e Event) {
 	case "phones":
 		c.state.Phones = append([]Phone(nil), e.Phones...)
 		c.syncPhones()
+	case "device_audio":
+		if e.PhoneKey != "" && e.Audio != nil {
+			c.setDeviceAudioLocked(e.PhoneKey, *e.Audio)
+		}
 	case "phone_state":
-		if e.Session != c.state.Session || c.state.Session == 0 || e.Connection == nil || e.Connection.Key != c.state.PhoneKey {
+		sess, ok := c.sessions[e.Session]
+		if !ok || e.Connection == nil || (sess.key != "" && e.Connection.Key != sess.key) {
 			return
 		}
 		row := copyConnection(*e.Connection)
 		previous := c.connection(row.Key)
-		row.Name, row.State = previous.Name, previous.State
-		if c.settingsQueued {
+		row.Name, row.State, row.Session = previous.Name, previous.State, e.Session
+		// Keep controller's deviceAudio authoritative so an in-flight watchdog
+		// snapshot cannot flicker back while a device_audio command is queued.
+		audio := c.deviceAudio[row.Key]
+		row.HostMuted, row.HostDeafened = audio.Muted, audio.Deafened
+		if sess.settingsQueued {
 			row.SettingsPending, row.SettingsMessage = previous.SettingsPending, previous.SettingsMessage
 		}
 		c.connections[row.Key] = row
 	case "phone_settings_queued":
-		if e.PhoneKey == c.state.PhoneKey && e.Session == c.state.Session {
-			c.settingsQueued = false
+		if sess, ok := c.sessions[e.Session]; ok && sess.key == e.PhoneKey {
+			sess.settingsQueued = false
 		}
 	case "phone_settings_error":
-		if e.PhoneKey != c.state.PhoneKey || e.Session != c.state.Session {
+		sess, ok := c.sessions[e.Session]
+		if !ok || sess.key != e.PhoneKey {
 			return
 		}
 		row := c.connection(e.PhoneKey)
-		c.settingsQueued = false
+		sess.settingsQueued = false
 		row.SettingsPending = false
 		row.SettingsMessage = e.Message
 		c.connections[e.PhoneKey] = row
@@ -298,20 +495,33 @@ func (c *Controller) publish(generation uint64, e Event) {
 	case "message":
 		c.state.Message = e.Message
 	case "session_begin":
-		c.disconnectAll()
-		c.settingsQueued = false
-		c.state.Session = e.Session
-		c.state.PhoneKey = e.PhoneKey
+		if e.Session == 0 {
+			return
+		}
+		for id, old := range c.sessions {
+			if old.key == e.PhoneKey {
+				delete(c.sessions, id)
+			}
+		}
 		// Pausing closes the media transport. Only an explicit resume from the
 		// same authenticated phone continues that interaction without a toast.
 		// A fresh Connect after Stop is still a new connection, even if Stop
 		// occurred while paused and there was no live transport to notify us.
-		c.resuming = e.Resuming && e.PhoneKey != "" && e.PhoneKey == c.pausedPhone
-		c.pausedPhone = ""
-		c.state.SessionState = "connecting"
-		c.state.Status = "Phone connecting…"
+		resuming := e.Resuming && e.PhoneKey != "" && c.paused[e.PhoneKey]
+		if e.PhoneKey != "" {
+			delete(c.paused, e.PhoneKey)
+		}
+		c.sessions[e.Session] = &sessionState{key: e.PhoneKey, state: "connecting", resuming: resuming}
+		if e.PhoneKey != "" {
+			row := c.connection(e.PhoneKey)
+			row.Session = e.Session
+			row.State = "connecting"
+			row.SettingsPending = false
+			row.SettingsMessage = ""
+			c.connections[e.PhoneKey] = row
+		}
 		c.state.Message = "Connecting to the phone…"
-		if c.resuming {
+		if resuming {
 			// The reason only words the resume; "manual" also covers accessory
 			// and OS Play, so no text claims that a person pressed Play.
 			switch e.ResumeReason {
@@ -323,72 +533,75 @@ func (c *Controller) publish(generation uint64, e Event) {
 				c.state.Message = "Resuming the phone connection…"
 			}
 		}
-		c.connected = false
-		c.interrupted = false
-		c.connectionState(e.PhoneKey, "connecting")
+		c.refreshAggregate(e.Session, e.PhoneKey, "")
 	case "session_status":
-		if e.Session != c.state.Session || c.state.Session == 0 {
+		sess, ok := c.sessions[e.Session]
+		if !ok {
 			return
 		}
-		c.state.SessionState = e.State
 		switch e.State {
 		case "connected":
-			c.connectionState(c.state.PhoneKey, "connected")
+			sess.state = "connected"
+			c.connectionState(sess.key, "connected")
 			// Refresh lifecycle guidance only on a transition. Routine status
 			// polls must not erase a later settings/pairing action error.
-			if !c.connected {
+			if !sess.connected {
 				c.state.Message = "Phone connected."
-			} else if c.interrupted {
+			} else if sess.interrupted {
 				c.state.Message = "Phone connection restored."
 			}
-			if !c.connected && !c.resuming {
-				c.notice("Phone connected", "A paired phone is connected to MicDrop.", false)
-			} else if c.connected && c.interrupted {
-				c.notice("Connection restored", "The phone connection has recovered.", false)
+			if !sess.connected && !sess.resuming {
+				body := "A paired phone is connected to MicDrop."
+				if name := c.phoneName(sess.key); name != "" {
+					body = name + " is connected to MicDrop."
+				}
+				c.notice("Phone connected", body, false)
+			} else if sess.connected && sess.interrupted {
+				body := "The phone connection has recovered."
+				if name := c.phoneName(sess.key); name != "" {
+					body = name + " has reconnected."
+				}
+				c.notice("Connection restored", body, false)
 			}
-			c.resuming = false
-			c.connected = true
-			c.interrupted = false
-			c.state.Status = "Phone connected"
+			sess.resuming = false
+			sess.connected = true
+			sess.interrupted = false
 		case "disconnected", "failed", "checking":
 			state := "connecting"
-			if c.connected || e.State != "checking" {
+			if sess.connected || e.State != "checking" {
 				state = "reconnecting"
 			}
-			c.connectionState(c.state.PhoneKey, state)
-			if c.connected {
-				if !c.interrupted {
+			sess.state = state
+			c.connectionState(sess.key, state)
+			if sess.connected {
+				if !sess.interrupted {
 					c.state.Message = "Connection interrupted. Trying to reconnect…"
 				}
-				c.interrupted = true
-				c.state.Status = "Restoring phone connection…"
+				sess.interrupted = true
 			}
 		}
+		c.refreshAggregate(e.Session, sess.key, "")
 	case "session_end":
-		if e.Session != c.state.Session || c.state.Session == 0 {
+		sess, ok := c.sessions[e.Session]
+		if !ok {
 			return
 		}
-		c.state.Session = 0
-		c.settingsQueued = false
-		c.state.SessionState = ""
-		c.state.Status = "Ready for a paired phone"
+		delete(c.sessions, e.Session)
 		c.state.Message = sessionEnding(e.Message)
-		c.pausedPhone = ""
+		endState := "disconnected"
 		switch e.Message {
 		case "receiver_pause":
-			if c.connected {
-				c.pausedPhone = c.state.PhoneKey
+			if sess.connected && sess.key != "" {
+				c.paused[sess.key] = true
 			}
-			c.state.SessionState = "paused"
-			c.state.Status = "Phone paused"
+			endState = "paused"
 			// The phone has two ways back, and their names differ between phones.
 			c.state.Message = "Paused on the phone. Resume playback there."
 		case "receiver_focus_lost", "receiver_focus_lost_transient", "receiver_focus_lost_permanent":
-			if c.connected {
-				c.pausedPhone = c.state.PhoneKey
+			if sess.connected && sess.key != "" {
+				c.paused[sess.key] = true
 			}
-			c.state.SessionState = "interrupted"
-			c.state.Status = "Phone interrupted"
+			endState = "interrupted"
 			c.state.Message = "Playback interrupted on the phone. Resume there when ready."
 		case "receiver_stop", "offer_cancelled", "host_stopped", "device_revoked":
 			// Intentional lifecycle transitions are not connection failures.
@@ -400,14 +613,15 @@ func (c *Controller) publish(generation uint64, e Event) {
 			}
 			c.notice("Phone connection ended", body, true)
 		}
-		c.connected = false
-		c.interrupted = false
-		c.resuming = false
-		state := c.state.SessionState
-		if state == "" {
-			state = "disconnected"
+		if sess.key != "" {
+			row := c.connection(sess.key)
+			row.Session = 0
+			row.State = endState
+			row.SettingsPending = false
+			row.SettingsMessage = ""
+			c.connections[sess.key] = row
 		}
-		c.connectionState(c.state.PhoneKey, state)
+		c.refreshAggregate(0, sess.key, endState)
 	}
 }
 

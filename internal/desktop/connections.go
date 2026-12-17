@@ -14,6 +14,9 @@ type ConnectionMetrics struct {
 
 type DeviceConnection struct {
 	Key, Name, State, Mode string
+	Session                uint64
+	HostMuted              bool
+	HostDeafened           bool
 	UpdatedAt              time.Time
 	MetricsAt              time.Time
 	Metrics                ConnectionMetrics
@@ -41,10 +44,13 @@ func copyConnection(value DeviceConnection) DeviceConnection {
 }
 
 func (c *Controller) connection(key string) DeviceConnection {
+	audio := c.deviceAudio[key]
 	if row, ok := c.connections[key]; ok {
+		row.HostMuted = audio.Muted
+		row.HostDeafened = audio.Deafened
 		return row
 	}
-	row := DeviceConnection{Key: key, Name: "Paired phone", State: "disconnected"}
+	row := DeviceConnection{Key: key, Name: "Paired phone", State: "disconnected", HostMuted: audio.Muted, HostDeafened: audio.Deafened}
 	for _, phone := range c.state.Phones {
 		if phone.Key == key {
 			row.Name = phone.Name
@@ -68,7 +74,10 @@ func (c *Controller) connectionState(key, state string) {
 }
 
 func (c *Controller) disconnectAll() {
+	c.sessions = make(map[uint64]*sessionState)
+	c.paused = make(map[string]bool)
 	for key, row := range c.connections {
+		row.Session = 0
 		row.State = "disconnected"
 		row.SettingsPending = false
 		row.SettingsMessage = ""
@@ -87,6 +96,8 @@ func (c *Controller) syncPhones() {
 	for key := range c.connections {
 		if !allowed[key] {
 			delete(c.connections, key)
+			delete(c.paused, key)
+			delete(c.deviceAudio, key)
 		}
 	}
 }
