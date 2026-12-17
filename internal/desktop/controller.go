@@ -606,10 +606,14 @@ func (c *Controller) publish(generation uint64, e Event) {
 		case "receiver_stop", "offer_cancelled", "host_stopped", "device_revoked":
 			// Intentional lifecycle transitions are not connection failures.
 		default:
-			// The same sentence as the window, so that the notification says why.
+			// The same sentence as the window, so that the notification says why,
+			// and the phone's name, as Phone connected and Connection restored give it.
 			body, ok := sessionEndings[e.Message]
 			if !ok {
 				body = "The connection could not continue. Open MicDrop or the phone report for details."
+			}
+			if name := c.phoneName(sess.key); name != "" {
+				body = name + ": " + body
 			}
 			c.notice("Phone connection ended", body, true)
 		}
