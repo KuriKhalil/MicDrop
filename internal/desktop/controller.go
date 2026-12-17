@@ -430,7 +430,7 @@ var sessionEndings = map[string]string{
 	"ice_exchange_failed":           "The phone and this computer could not exchange network routes. Try again.",
 	"receiver_timeout":              "The phone stopped responding. Check its network, then reconnect from the phone.",
 	"audio_session_lost":            "The audio session with the phone was lost. Reconnect from the phone.",
-	"microphone_bridge_failed":      "The phone microphone destination stopped working. Check it in Options.",
+	"microphone_bridge_failed":      "The phone microphone destination stopped working. Check it in Audio.",
 	"statistics_unavailable":        "This computer could not read the connection's state. Reconnect from the phone.",
 }
 
