@@ -86,9 +86,75 @@ const (
 
 // The Phones and phone settings pages need this client height, in 96 DPI
 // units, while the update banner shows: their last row then ends at 598 and the
-// content card 86 above the window's lower edge. A window at its minimum size
-// has about 661.
+// content card 86 above the window's lower edge. Below it they get the short
+// layout; see layout.
 const bannerFitHeight = 684
+
+// The smallest window, in 96 DPI units. It fits a 672 high work area:
+// 1920x1080 at 150 % or 1280x720 at 100 %, with a 48 high taskbar. Its client
+// area is about 633 high.
+const minWindowWidth, minWindowHeight = 720, 672
+
+// A client area less than this high, in 96 DPI units, gets the compact chrome.
+// Every page then still ends on the content card with the update banner
+// showing, down to the smallest window. Windows of 700 and more (a client of
+// 661 and more) keep the regular chrome, pixel for pixel.
+const compactHeight = 660
+
+// chrome says where the window's fixed parts go, in 96 DPI units: the update
+// banner, the header, the tabs, the content card and the footer. Controls keep
+// the positions that build gives them, and move by these amounts.
+type chrome struct {
+	push    int // How far the banner pushes the header, tabs and pages down.
+	banner  int // How far the banner card and its controls move down.
+	header  int // How far the header card and its controls move down.
+	tabs    int // How far the tabs move down.
+	card    int // How far the content card's top edge moves down.
+	page    int // How far the page controls move down.
+	message int // How far the footer message moves down.
+	buttons int // How far the footer buttons move down.
+	bottom  int // From the content card's lower edge to the client area's.
+}
+
+// chromeFor returns the regular chrome, or the compact one, which keeps 6
+// between the window's parts instead of 8 to 12 and starts each page 4 closer
+// to the top of the content card.
+func chromeFor(compact, banner bool) chrome {
+	c := chrome{bottom: 86}
+	if compact {
+		c = chrome{banner: -4, header: -4, tabs: -8, card: -12, page: -16, message: 8, buttons: 6, bottom: 74}
+	}
+	if banner {
+		// The banner card is 36 high, and 8 separate it from the header, or 6.
+		c.push = updateBannerHeight
+		if compact {
+			c.push -= 2
+		}
+	}
+	return c
+}
+
+// shift returns how far chrome c moves control id.
+func (c chrome) shift(id int, ctl control) int {
+	switch {
+	case ctl.page == -2:
+		return c.banner
+	case id == idMessage:
+		return c.message
+	case id == idSave || id == idLogs || id == idExit:
+		return c.buttons
+	case id == idAudio || id == idConnection || id == idPhones || id == idOptions:
+		return c.push + c.tabs
+	case ctl.page == -1:
+		return c.push + c.header
+	}
+	return c.push + c.page
+}
+
+// chrome returns the chrome for the window's current size and banner.
+func (u *desktopWindow) chrome() chrome {
+	return chromeFor(u.compact, u.updateBannerVisible)
+}
 
 type labelRole int
 
@@ -132,7 +198,7 @@ type desktopWindow struct {
 	controller                          *Controller
 	updates                             *updateManager
 	updateBannerVisible                 bool
-	shortLayout                         bool
+	shortLayout, compact                bool
 	settings                            Settings
 	directory                           string
 	page, dpi, statusTone               int
@@ -626,10 +692,8 @@ func (u *desktopWindow) layout() {
 	var area rect
 	getClientRect.Call(u.hwnd, uintptr(unsafe.Pointer(&area)))
 	width, height := int(area.Right)*96/u.dpi, int(area.Bottom)*96/u.dpi
-	offset := 0
-	if u.updateBannerVisible {
-		offset = updateBannerHeight
-	}
+	u.compact = height < compactHeight
+	chrome := u.chrome()
 	// A window too short for the banner keeps both pages on the content card:
 	// the pairing status takes the invitation title's row, the approved phones
 	// list gives up the remainder it cannot show (a list box shows whole rows
@@ -655,10 +719,9 @@ func (u *desktopWindow) layout() {
 		if x < 0 {
 			x = width + x
 		}
+		y += chrome.shift(id, c)
 		if y < 0 {
 			y = height + y
-		} else if c.page != -2 {
-			y += offset
 		}
 		if w < 0 {
 			w = width - x + w
@@ -1463,7 +1526,7 @@ func desktopProcedure(hwnd uintptr, message uint32, wparam, lparam uintptr) uint
 	case 0x24:
 		var info minMaxInfo
 		moveMemory.Call(uintptr(unsafe.Pointer(&info)), lparam, unsafe.Sizeof(info))
-		info.MinTrackSize = point{int32(u.scale(720)), int32(u.scale(700))}
+		info.MinTrackSize = point{int32(u.scale(minWindowWidth)), int32(u.scale(minWindowHeight))}
 		moveMemory.Call(lparam, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info))
 		return 0
 	case 0x2E0:
@@ -1483,15 +1546,15 @@ func desktopProcedure(hwnd uintptr, message uint32, wparam, lparam uintptr) uint
 		getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
 		fillRect.Call(wparam, uintptr(unsafe.Pointer(&r)), u.backgroundBrush)
 		if !u.highContrast && r.Right > int32(u.scale(60)) && r.Bottom > int32(u.scale(260)) {
-			offset := 0
+			c := u.chrome()
 			if u.updateBannerVisible {
-				offset = updateBannerHeight
-				bannerCard := rect{int32(u.scale(16)), int32(u.scale(10)), r.Right - int32(u.scale(16)), int32(u.scale(46))}
+				bannerCard := rect{int32(u.scale(16)), int32(u.scale(10 + c.banner)), r.Right - int32(u.scale(16)), int32(u.scale(46 + c.banner))}
 				themeRoundedRect(wparam, bannerCard, u.scale(8), u.palette.TabActiveBg, u.palette.Accent)
 			}
-			headerCard := rect{int32(u.scale(16)), int32(u.scale(10 + offset)), r.Right - int32(u.scale(16)), int32(u.scale(142 + offset))}
+			top := c.push + c.header
+			headerCard := rect{int32(u.scale(16)), int32(u.scale(10 + top)), r.Right - int32(u.scale(16)), int32(u.scale(142 + top))}
 			themeRoundedRect(wparam, headerCard, u.scale(10), u.panel, u.palette.InputBorder)
-			contentCard := rect{int32(u.scale(16)), int32(u.scale(192 + offset)), r.Right - int32(u.scale(16)), r.Bottom - int32(u.scale(86))}
+			contentCard := rect{int32(u.scale(16)), int32(u.scale(192 + c.push + c.card)), r.Right - int32(u.scale(16)), r.Bottom - int32(u.scale(c.bottom))}
 			themeRoundedRect(wparam, contentCard, u.scale(10), u.panel, u.palette.InputBorder)
 		}
 		return 1
