@@ -97,7 +97,7 @@ tasks.named("preBuild") { dependsOn(syncProjectLicenses) }
 
 dependencies {
   implementation("org.java-websocket:Java-WebSocket:1.6.0")
-  implementation("org.slf4j:slf4j-nop:2.0.6")
+  implementation("org.slf4j:slf4j-nop:2.0.20")
   implementation("androidx.activity:activity:1.11.0")
   // Bundled decoder and camera UI: scanning also works without internet/GMS.
   implementation("com.journeyapps:zxing-android-embedded:4.3.0")

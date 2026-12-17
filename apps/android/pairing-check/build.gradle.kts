@@ -34,7 +34,7 @@ tasks.named("preBuild") { dependsOn(syncPairingSources) }
 
 dependencies {
   implementation("org.java-websocket:Java-WebSocket:1.6.0")
-  implementation("org.slf4j:slf4j-nop:2.0.6")
+  implementation("org.slf4j:slf4j-nop:2.0.20")
   androidTestImplementation("androidx.test.ext:junit:1.3.0")
   androidTestImplementation("androidx.test:runner:1.7.0")
 }
