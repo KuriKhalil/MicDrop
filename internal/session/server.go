@@ -519,11 +519,12 @@ func (s *Server) setHostAudioMute(muted, deafened bool) error {
 	if s.stopped {
 		return nil
 	}
+	// A desktop playback error is returned only after the microphone gate
+	// below, so that it cannot leave a muted phone's microphone open.
+	var desktopErr error
 	if !s.microphone || s.duplex {
 		if dp, ok := s.peer.(rtc.DesktopPeer); ok {
-			if err := dp.SetDesktopMuted(deafened); err != nil {
-				return err
-			}
+			desktopErr = dp.SetDesktopMuted(deafened)
 		}
 	}
 	if s.microphone && s.answered {
@@ -538,7 +539,7 @@ func (s *Server) setHostAudioMute(muted, deafened bool) error {
 			}
 		}
 	}
-	return nil
+	return desktopErr
 }
 func respond(w http.ResponseWriter, value any) {
 	// Large trickle/status replies exceed net/http's automatic length buffer.
