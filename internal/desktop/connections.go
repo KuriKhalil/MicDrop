@@ -60,8 +60,16 @@ func (c *Controller) connection(key string) DeviceConnection {
 	return row
 }
 
+// removed reports whether key's row was dropped because the phone is no
+// longer on the approved list. Its session can still be ending, and its last
+// events must not bring the row back.
+func (c *Controller) removed(key string) bool {
+	_, listed := c.connections[key]
+	return key != "" && !listed
+}
+
 func (c *Controller) connectionState(key, state string) {
-	if key == "" {
+	if key == "" || c.removed(key) {
 		return
 	}
 	row := c.connection(key)
@@ -99,6 +107,10 @@ func (c *Controller) syncPhones() {
 			delete(c.paused, key)
 			delete(c.deviceAudio, key)
 		}
+	}
+	if c.state.PhoneKey != "" && !allowed[c.state.PhoneKey] {
+		// The status was about the phone that went, such as "Phone paused".
+		c.refreshAggregate(0, "", "")
 	}
 }
 
