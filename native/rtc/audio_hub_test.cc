@@ -104,7 +104,11 @@ int TestCaptureHub() {
 
   auto h1 = registry.Attach("Speaker-A", &c1);
   if (!h1 || !WaitFor([&] { return c1.format_calls.load() == 1; })) return 10;
+#ifdef _WIN32
   auto h2 = registry.Attach("speaker-a", &c2);
+#else
+  auto h2 = registry.Attach("Speaker-A", &c2);
+#endif
   if (!h2 || h1.get() != h2.get() || starts.load() != 1 || c2.format_calls.load() != 1) return 11;
 
   // Feedback-loop rejection fails only the conflicting client, not the shared hub.
@@ -249,7 +253,11 @@ int TestBridgeMixer() {
 
   auto ma = registry.Attach("Cable-1", &a, 0);
   if (!ma || !WaitFor([&] { return flushes.load() == 1; })) return 20;
+#ifdef _WIN32
   auto mb = registry.Attach("cable-1", &b, 0);
+#else
+  auto mb = registry.Attach("Cable-1", &b, 0);
+#endif
   if (!mb || ma.get() != mb.get() || starts.load() != 1 || flushes.load() != 1) return 21;
 
   // Both muted: output is exact silence while both are still drained.

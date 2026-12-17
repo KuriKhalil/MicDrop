@@ -322,7 +322,12 @@ func TestCancelledOffersEnforcePerClientCapAndRevokePrunes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return attemptCall(h, client, "/cancel-offer", nonce, `{"version":3}`).Code
+		r := httptest.NewRequest("POST", "https://192.168.1.2/cancel-offer", strings.NewReader(`{"version":3}`))
+		r.Header.Set("X-Test-Client", client)
+		r.Header.Set(offerAttemptHeader, nonce)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
 	}
 	for i := 0; i < maxCancelledOffersPerClient; i++ {
 		if code := cancel("p1"); code != 200 {
