@@ -450,7 +450,7 @@ func (c *Controller) publish(generation uint64, e Event) {
 		}
 	case "phone_state":
 		sess, ok := c.sessions[e.Session]
-		if !ok || e.Connection == nil || (sess.key != "" && e.Connection.Key != sess.key) {
+		if !ok || e.Connection == nil || (sess.key != "" && e.Connection.Key != sess.key) || c.removed(sess.key) {
 			return
 		}
 		row := copyConnection(*e.Connection)
@@ -473,8 +473,11 @@ func (c *Controller) publish(generation uint64, e Event) {
 		if !ok || sess.key != e.PhoneKey {
 			return
 		}
-		row := c.connection(e.PhoneKey)
 		sess.settingsQueued = false
+		if c.removed(e.PhoneKey) {
+			return
+		}
+		row := c.connection(e.PhoneKey)
 		row.SettingsPending = false
 		row.SettingsMessage = e.Message
 		c.connections[e.PhoneKey] = row
@@ -518,6 +521,13 @@ func (c *Controller) publish(generation uint64, e Event) {
 			row.State = "connecting"
 			row.SettingsPending = false
 			row.SettingsMessage = ""
+			// The last session's report does not describe this one: settings
+			// and statistics wait for the phone's first report on it, and
+			// nothing can be edited before that. SettingsSupported stays, so
+			// that the editor waits for that report rather than asking for a
+			// phone update.
+			row.Mode, row.UpdatedAt, row.MetricsAt = "", time.Time{}, time.Time{}
+			row.Metrics, row.Settings = ConnectionMetrics{}, nil
 			c.connections[e.PhoneKey] = row
 		}
 		c.state.Message = "Connecting to the phone…"
@@ -606,14 +616,23 @@ func (c *Controller) publish(generation uint64, e Event) {
 		case "receiver_stop", "offer_cancelled", "host_stopped", "device_revoked":
 			// Intentional lifecycle transitions are not connection failures.
 		default:
-			// The same sentence as the window, so that the notification says why.
+			// The same sentence as the window, so that the notification says why,
+			// and the phone's name, as Phone connected and Connection restored give it.
 			body, ok := sessionEndings[e.Message]
 			if !ok {
 				body = "The connection could not continue. Open MicDrop or the phone report for details."
 			}
+			if name := c.phoneName(sess.key); name != "" {
+				body = name + ": " + body
+			}
 			c.notice("Phone connection ended", body, true)
 		}
-		if sess.key != "" {
+		if c.removed(sess.key) {
+			// The phone is no longer paired: it has no row to show this end,
+			// and nothing to resume.
+			delete(c.paused, sess.key)
+			endState = ""
+		} else if sess.key != "" {
 			row := c.connection(sess.key)
 			row.Session = 0
 			row.State = endState
