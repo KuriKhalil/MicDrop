@@ -450,7 +450,7 @@ func (c *Controller) publish(generation uint64, e Event) {
 		}
 	case "phone_state":
 		sess, ok := c.sessions[e.Session]
-		if !ok || e.Connection == nil || (sess.key != "" && e.Connection.Key != sess.key) {
+		if !ok || e.Connection == nil || (sess.key != "" && e.Connection.Key != sess.key) || c.removed(sess.key) {
 			return
 		}
 		row := copyConnection(*e.Connection)
@@ -473,8 +473,11 @@ func (c *Controller) publish(generation uint64, e Event) {
 		if !ok || sess.key != e.PhoneKey {
 			return
 		}
-		row := c.connection(e.PhoneKey)
 		sess.settingsQueued = false
+		if c.removed(e.PhoneKey) {
+			return
+		}
+		row := c.connection(e.PhoneKey)
 		row.SettingsPending = false
 		row.SettingsMessage = e.Message
 		c.connections[e.PhoneKey] = row
@@ -613,7 +616,12 @@ func (c *Controller) publish(generation uint64, e Event) {
 			}
 			c.notice("Phone connection ended", body, true)
 		}
-		if sess.key != "" {
+		if c.removed(sess.key) {
+			// The phone is no longer paired: it has no row to show this end,
+			// and nothing to resume.
+			delete(c.paused, sess.key)
+			endState = ""
+		} else if sess.key != "" {
 			row := c.connection(sess.key)
 			row.Session = 0
 			row.State = endState
