@@ -50,7 +50,7 @@ func TestWindowsStartInsideWorkArea(t *testing.T) {
 		{"already inside", rect{130, 18, 1010, 722}, rect{0, 0, 1024, 728}, 130, 18},
 		// 1920x1080 at 125 %: the scaled 1100x937 window fits once it moves up.
 		{"lower edge behind the taskbar", rect{130, 130, 1230, 1067}, rect{0, 0, 1920, 1020}, 130, 83},
-		// 1920x1080 at 150 %: the 1050 minimum is taller than the 1008 work area.
+		// 1920x1080 at 150 %: a 1050 high window is taller than the 1008 work area.
 		{"taller than the work area", rect{195, 195, 1515, 1245}, rect{0, 0, 1920, 1008}, 195, 0},
 		{"past the right edge", rect{1000, 40, 1880, 744}, rect{0, 0, 1366, 768}, 486, 40},
 		{"wider than a screen left of the main one", rect{-200, 50, 1120, 800}, rect{-1280, 0, 0, 984}, -1280, 50},
@@ -143,7 +143,7 @@ func TestWindowsDesktopControls(t *testing.T) {
 	dpi, _, _ := getDPI.Call(hwnd)
 	scaled := func(n int32) int32 { return n * int32(dpi) / 96 }
 	wantWidth := max(scaled(720), min(scaled(880), work.Right-work.Left-24))
-	wantHeight := max(scaled(700), min(scaled(750), work.Bottom-work.Top-24))
+	wantHeight := max(scaled(minWindowHeight), min(scaled(750), work.Bottom-work.Top-24))
 	if frame.Right-frame.Left != wantWidth || frame.Bottom-frame.Top != wantHeight {
 		t.Fatalf("window %+v is not sized for its work area %+v: want %dx%d", frame, work, wantWidth, wantHeight)
 	}
@@ -536,23 +536,63 @@ func TestWindowsUpdateBannerAndCheck(t *testing.T) {
 	send(hwnd, 0x111, uintptr(idCheckUpdatesNow), 0)
 	wait(func() bool { return checks.Load() > beforeManual && isVisible(idUpdateBannerText) })
 
-	// With or without the banner, Phones and the phone settings stay on the
-	// content card at every window height, the minimum included. Under the
-	// banner a short window gives the pairing status the invitation title's row.
+	// With or without the banner, every page stays on the content card at every
+	// window height, the minimum included, and the footer stays under it. Under
+	// the banner a short window gives the pairing status the invitation title's
+	// row, and one shorter still gets the compact chrome.
 	dpi, _, _ := getDPI.Call(hwnd)
+	scaled := func(n int) int32 { return int32(n * int(dpi) / 96) }
 	overlap := func(a, b rect) bool {
 		return a.Top < b.Bottom && b.Top < a.Bottom && a.Left < b.Right && b.Left < a.Right
 	}
-	checkPhones := func(state string, banner bool) (short bool) {
+	// The lowest controls of each page, the pages as the short layout leaves them.
+	lowest := []int{idRefreshAudio, idCableHelp, idImport, idForget, idExpiry, idCopy, idApprove, idReject,
+		idCheckUpdatesNow, idUpdateStatus, idPhoneSettingsList, idPhoneSettingsStatus}
+	header := []int{idTitle, idStatus, idDeviceCount, idDeviceList, idDeviceMetrics, idStart, idStop, idDeviceSettings}
+	checkPages := func(state string, banner bool) (short, compact bool) {
 		t.Helper()
 		send(hwnd, 0, 0, 0) // Returns once a tick that is laying out has finished.
 		getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
-		short = banner && int(client.Bottom)*96/int(dpi) < bannerFitHeight
-		card := client.Bottom - int32(86*dpi/96)
-		for _, id := range []int{idExpiry, idCopy, idApprove, idReject, idPhoneSettingsList, idPhoneSettingsStatus} {
-			if b := boundsOf(id); b.Bottom > card {
-				t.Errorf("%s: control %d ends at %d, below the content card at %d", state, id, b.Bottom, card)
+		height := int(client.Bottom) * 96 / int(dpi)
+		short, compact = banner && height < bannerFitHeight, height < compactHeight
+		c := chromeFor(compact, banner)
+		headerCard := rect{Top: scaled(10 + c.push + c.header), Bottom: scaled(142 + c.push + c.header)}
+		card := rect{Top: scaled(192 + c.push + c.card), Bottom: client.Bottom - scaled(c.bottom)}
+		if banner {
+			bannerCard := rect{Top: scaled(10 + c.banner), Bottom: scaled(46 + c.banner)}
+			for _, id := range []int{idUpdateBannerText, idUpdateBannerAction, idUpdateBannerDismiss} {
+				if b := boundsOf(id); b.Top < bannerCard.Top || b.Bottom > bannerCard.Bottom {
+					t.Errorf("%s: banner control %d at %+v is outside the banner card %+v", state, id, b, bannerCard)
+				}
 			}
+			if bannerCard.Bottom >= headerCard.Top {
+				t.Errorf("%s: the banner card %+v reaches the header card %+v", state, bannerCard, headerCard)
+			}
+		}
+		for _, id := range header {
+			if b := boundsOf(id); b.Top < headerCard.Top || b.Bottom > headerCard.Bottom {
+				t.Errorf("%s: header control %d at %+v is outside the header card %+v", state, id, b, headerCard)
+			}
+		}
+		if tab := boundsOf(idAudio); tab.Top <= headerCard.Bottom || tab.Bottom >= card.Top {
+			t.Errorf("%s: the tabs at %+v are not between the header card %+v and the content card %+v", state, tab, headerCard, card)
+		}
+		for _, id := range []int{idPhoneSettingsTitle, idInvitationTitle, idQR} {
+			if b := boundsOf(id); b.Top <= card.Top {
+				t.Errorf("%s: control %d starts at %d, above the content card at %d", state, id, b.Top, card.Top)
+			}
+		}
+		for _, id := range lowest {
+			if b := boundsOf(id); b.Bottom > card.Bottom {
+				t.Errorf("%s: control %d ends at %d, below the content card at %d", state, id, b.Bottom, card.Bottom)
+			}
+		}
+		message, save := boundsOf(idMessage), boundsOf(idSave)
+		if message.Top < card.Bottom || save.Top < message.Bottom || save.Bottom > client.Bottom {
+			t.Errorf("%s: footer message %+v and buttons %+v do not fit between the content card at %d and the window's edge at %d", state, message, save, card.Bottom, client.Bottom)
+		}
+		if qr := boundsOf(idQR); qr.Right-qr.Left != scaled(248) || qr.Bottom-qr.Top != scaled(248) {
+			t.Errorf("%s: the QR code is %+v, want 248x248", state, qr)
 		}
 		status, qr, copyLink := boundsOf(idExpiry), boundsOf(idQR), boundsOf(idCopy)
 		if !isVisible(idExpiry) || overlap(status, qr) || overlap(status, copyLink) {
@@ -561,34 +601,40 @@ func TestWindowsUpdateBannerAndCheck(t *testing.T) {
 		if isVisible(idInvitationTitle) == short || (short && status.Bottom > qr.Top) || (!short && status.Top < copyLink.Bottom) {
 			t.Errorf("%s: short layout = %v, but the invitation title is visible = %v and the pairing status is at %+v", state, short, isVisible(idInvitationTitle), status)
 		}
-		if rows := (boundsOf(idPhoneList).Bottom - boundsOf(idPhoneList).Top) / int32(24*dpi/96); rows != 4 {
+		if rows := (boundsOf(idPhoneList).Bottom - boundsOf(idPhoneList).Top) / scaled(24); rows != 4 {
 			t.Errorf("%s: the approved phones list shows %d rows, want 4", state, rows)
 		}
-		return short
+		return short, compact
 	}
 	send(hwnd, 0x111, uintptr(idPhones), 0)
-	for _, size := range [][2]uintptr{{720, 700}, {880, 704}, {880, 750}} {
+	for _, size := range [][2]uintptr{{720, minWindowHeight}, {720, 698}, {720, 700}, {880, 704}, {880, 750}} {
 		if ok, _, _ := setWindowPos.Call(hwnd, 0, 0, 0, size[0]*dpi/96, size[1]*dpi/96, 0x16); ok == 0 {
 			t.Fatal("resize failed")
 		}
 		state := fmt.Sprintf("%dx%d", size[0], size[1])
-		if short := checkPhones(state+" with the banner", true); size[1] == 700 {
-			if !short {
-				t.Errorf("%s: the minimum window did not get the short layout", state)
-			}
-			if target := os.Getenv("MICDROP_DESKTOP_PREVIEW_DIR"); target != "" {
-				if err := captureWindow(hwnd, target, "update-banner-phones"); err != nil {
+		short, compact := checkPages(state+" with the banner", true)
+		if size[1] <= 700 && !short {
+			t.Errorf("%s: no short layout under the banner", state)
+		}
+		// Windows of 700 and more keep the regular chrome; the smallest is compact.
+		if (size[1] >= 700 && compact) || (size[1] == minWindowHeight && !compact) {
+			t.Errorf("%s: compact chrome = %v", state, compact)
+		}
+		if target := os.Getenv("MICDROP_DESKTOP_PREVIEW_DIR"); target != "" {
+			name := map[uintptr]string{minWindowHeight: "update-banner-phones-compact", 700: "update-banner-phones"}[size[1]]
+			if name != "" {
+				if err := captureWindow(hwnd, target, name); err != nil {
 					t.Error(err)
 				}
 			}
 		}
 		send(hwnd, 0x111, uintptr(idUpdateBannerDismiss), 0)
 		wait(func() bool { return !isVisible(idUpdateBannerText) })
-		checkPhones(state+" after Later", false)
+		checkPages(state+" after Later", false)
 		before := checks.Load()
 		send(hwnd, 0x111, uintptr(idCheckUpdatesNow), 0)
 		wait(func() bool { return checks.Load() > before && isVisible(idUpdateBannerText) })
-		checkPhones(state+" with the banner again", true)
+		checkPages(state+" with the banner again", true)
 	}
 }
 
