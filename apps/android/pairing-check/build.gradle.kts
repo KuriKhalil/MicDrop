@@ -1,6 +1,7 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
   id("com.android.application")
-  id("org.jetbrains.kotlin.android")
 }
 
 // Exercise the actual app's security code on an x86_64 Android emulator without
@@ -27,8 +28,13 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
-  kotlinOptions { jvmTarget = "17" }
   sourceSets.getByName("main").java.srcDir(layout.buildDirectory.dir("generated/pairing"))
+}
+
+kotlin {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_17)
+  }
 }
 tasks.named("preBuild") { dependsOn(syncPairingSources) }
 

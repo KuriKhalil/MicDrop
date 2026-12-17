@@ -1,8 +1,8 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
   id("com.android.application")
-  id("org.jetbrains.kotlin.android")
 }
 
 val releaseIdentity = Properties().apply {
@@ -79,12 +79,17 @@ android {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
-  kotlinOptions { jvmTarget = "17" }
   sourceSets.getByName("main").assets.srcDir("../../../.deps/webrtc/android/assets")
   sourceSets.getByName("main").assets.srcDir("../../../third_party/qr-assets")
   sourceSets.getByName("main").assets.srcDir("../../../third_party/remote-assets")
   sourceSets.getByName("test").resources.srcDir("../../../internal/identity/testdata")
   sourceSets.getByName("test").resources.srcDir("../../../apps/windows-host/testdata")
+}
+
+kotlin {
+  compilerOptions {
+    jvmTarget.set(JvmTarget.JVM_17)
+  }
 }
 
 val projectLicenseAssets = layout.buildDirectory.dir("generated/project-license-assets")
