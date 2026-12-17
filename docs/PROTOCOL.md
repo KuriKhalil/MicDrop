@@ -148,8 +148,12 @@ POST `/microphone` carries exactly `{"version":3,"muted":true|false}` and the
 fresh session bearer, plus the same approved TLS client identity. It requires an
 answered microphone session and an explicit boolean. Unknown fields, absent/null
 state, oversized bodies, other phone/session credentials and stale sessions fail.
-The native gate revision stops/resets the cable queue and discards the partial
-10 ms block before acknowledging `{"ok":true,"muted":true|false}`. The decoder
+The native gate revision stops/resets the cable queue when the aggregate
+unmuted state changes and discards the partial 10 ms block before acknowledging
+`{"ok":true,"muted":true|false}`. When the host has independently muted that
+phone, the host enforces `effective_muted = phone_muted || host_muted` while
+acknowledging the phone's requested `muted` boolean so unmodified mobile clients
+remain compatible; phone consent (`phone_muted`) is never bypassed. The decoder
 continues to pull silence while muted rather than building an application queue.
 Controls do not renew the status heartbeat. Bridge failure ends this session;
 the listener and durable pairing remain reusable after cleanup.
@@ -445,8 +449,13 @@ its unique log before native peer initialization. Unauthorized, malformed, expir
 or busy attempts and an idle listener create no logs or peers. Initialization
 failure finalizes that log. Log failure permits playback with copy-report fallback.
 Stop or watchdog failure releases the peer and finalizes the log, then returns the
-host to idle. Cleanup runs separately from the Stop acknowledgment. A concurrent
-offer receives HTTP 423 until cleanup completes; no native lifetimes overlap.
+host to idle. Cleanup runs separately from the Stop acknowledgment. Paired v3 hosts accept up
+to 4 concurrent sessions (one per paired phone SPKI fingerprint, each with its
+own session token and per-client request budget); a duplicate offer from an
+already-active phone or a 5th concurrent offer receives HTTP 423, and presenting
+another active phone's bearer token returns HTTP 403. Legacy v2 listeners
+(without mTLS client identity) remain single-session and return HTTP 423 to any
+concurrent offer until cleanup completes.
 A fresh 32-byte session secret and fresh report sequence accompany every offer;
 old credentials cannot stop, answer, report to, or extend the next stream. Only
 `/offer` accepts the reusable credential. Request limits belong to the listener

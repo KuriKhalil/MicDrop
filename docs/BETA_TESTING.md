@@ -93,7 +93,9 @@ developer certificate on the phone.
 6. Play familiar audio on your computer and check the phone speaker. Keep
    pairing links and QR images private.
 
-Only one phone can stream from a desktop host at a time. On Windows and macOS
+Up to four paired phones can stream simultaneously from a desktop host (one
+session per phone), with independent server-side **Mute** and **Deafen** controls
+per device. On Windows and macOS
 (and Linux when a system tray host is active), closing the desktop window leaves
 MicDrop in the tray/menu bar; use **Exit** / **Quit MicDrop** when you want to
 shut it down.

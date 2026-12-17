@@ -12,17 +12,22 @@ lifecycle.
 
 The native WebRTC shared library (`micdrop_rtc.dll` on Windows,
 `libmicdrop_rtc.so` on Linux, `libmicdrop_rtc.dylib` on macOS) exposes a pure C
-ABI loaded by the Go host. Native platform audio adapters — WASAPI loopback on
-Windows, PulseAudio/PipeWire (`libpulse.so.0`) `.monitor` streams on Linux, and
-macOS 14.2+ CoreAudio Process Taps (`CATapDescription` + private aggregate
-device + IOProc) on macOS — capture the selected desktop output endpoint and
-supply stereo PCM to WebRTC. Android uses the matching WebRTC AAR and
-media-configured AudioTrack playback; iPhone uses the matching WebRTC
-XCFramework with `AVAudioSession` routing and background lifecycle management.
-Optional phone microphone capture sends audio back to an explicitly selected
-desktop virtual-cable render endpoint (via WASAPI on Windows, PulseAudio/PipeWire
-on Linux, and a `HALOutput` AudioUnit on macOS). WebRTC handles Opus, network
-jitter and clock adaptation. Go and JSON are not on the PCM audio path.
+ABI (version 9) loaded by the Go host. Native platform audio adapters — WASAPI
+loopback on Windows, PulseAudio/PipeWire (`libpulse.so.0`) `.monitor` streams on
+Linux, and macOS 14.2+ CoreAudio Process Taps (`CATapDescription` + private
+aggregate device + IOProc) on macOS — capture the selected desktop output
+endpoint once per normalized endpoint via a reference-counted `CaptureHub` and
+fan stereo PCM out to up to 4 concurrent paired phones (or substitute silence
+independently when a peer is deafened via `mdr_desktop_mute`). Android uses the
+matching WebRTC AAR and media-configured AudioTrack playback; iPhone uses the
+matching WebRTC XCFramework with `AVAudioSession` routing and background
+lifecycle management. Optional phone microphone capture sends audio back to an
+explicitly selected desktop virtual-cable render endpoint (via WASAPI on
+Windows, PulseAudio/PipeWire on Linux, and a `HALOutput` AudioUnit on macOS)
+through a shared, reference-counted `BridgeMixer` that sums unmuted peers with
+C¹ soft-clipping (unity gain for a single speaker) and filters non-finite
+samples per peer before summing. WebRTC handles Opus, network jitter and clock
+adaptation. Go and JSON are not on the PCM audio path.
 
 The desktop return renderer pulls into a bounded reusable 10 ms block; mute
 resets its output gate/queue. Playback-only sessions do not enable the phone

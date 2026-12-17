@@ -72,6 +72,26 @@ func phoneSettingsUnavailableMessage(device DeviceConnection, found bool, now ti
 	return "Waiting for the phone to share its settings…"
 }
 
+func deviceRowLabel(device DeviceConnection) string {
+	tags := ""
+	if device.HostMuted {
+		tags += " [Muted]"
+	}
+	if device.HostDeafened {
+		tags += " [Deafened]"
+	}
+	maxName := 22
+	if tags != "" {
+		maxName = 16
+	}
+	name := []rune(device.Name)
+	if len(name) > maxName {
+		name = append(name[:maxName-1], '…')
+	}
+	stateLabel := strings.TrimSuffix(connectionStateLabel(device.State), " (last reported)")
+	return string(name) + " · " + stateLabel + " · " + device.Key[:min(8, len(device.Key))] + tags
+}
+
 func connectionMetricsLabel(device DeviceConnection, now time.Time) string {
 	if device.State != "connected" {
 		return connectionStateLabel(device.State) + " · Live statistics unavailable."
@@ -85,8 +105,8 @@ func connectionMetricsLabel(device DeviceConnection, now time.Time) string {
 		}
 		return fmt.Sprintf("%.0f ms", *value)
 	}
-	return "Network RTT " + number(device.Metrics.RTTMS) + " · RTP jitter " + number(device.Metrics.JitterMS) +
-		"\r\nPlayback buffer " + number(device.Metrics.PlaybackBufferMS) + " · Output queue ~" + number(device.Metrics.OutputQueueMS)
+	return "RTT " + number(device.Metrics.RTTMS) + " · Jitter " + number(device.Metrics.JitterMS) +
+		"\r\nBuffer " + number(device.Metrics.PlaybackBufferMS) + " · Queue ~" + number(device.Metrics.OutputQueueMS)
 }
 
 func phoneFieldValue(field phonecontrol.Field) string {

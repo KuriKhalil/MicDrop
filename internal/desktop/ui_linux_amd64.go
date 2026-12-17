@@ -73,6 +73,8 @@ const (
 	idDeviceList
 	idDeviceMetrics
 	idDeviceSettings
+	idDeviceMute
+	idDeviceDeafen
 	idPhoneSettingsTitle
 	idPhoneSettingsGroup
 	idPhoneSettingsList
@@ -405,6 +407,14 @@ func uiSetButtonStyle(id, style int) {
 	C.md_ui_set_button_style(C.int(id), C.int(style))
 }
 
+func uiSetButtonDestructive(id int, destructive bool) {
+	style := int(C.MD_STYLE_DEFAULT)
+	if destructive {
+		style = int(C.MD_STYLE_DESTRUCTIVE)
+	}
+	uiSetButtonStyle(id, style)
+}
+
 func uiSetStatusTone(id, tone int) {
 	C.md_ui_set_status_tone(C.int(id), C.int(tone))
 }
@@ -510,10 +520,12 @@ func (u *desktopWindow) build() error {
 	add(idStatus, C.MD_KIND_STATUS, "Stopped", -1, 30, 54, 148, 74)
 	add(idDeviceCount, C.MD_KIND_LABEL, "0 devices connected", -1, 188, 16, -268, 20)
 	add(idDeviceList, C.MD_KIND_LIST, "", -1, 188, 38, -268, 52)
-	add(idDeviceMetrics, C.MD_KIND_HINT, "Select a phone to view its connection.", -1, 188, 96, -30, 38)
+	add(idDeviceMetrics, C.MD_KIND_HINT, "Select a phone to view its connection.", -1, 188, 96, -268, 38)
 	button(idStart, "Start host", C.MD_STYLE_PRIMARY, -1, -252, 20, 106)
 	button(idStop, "Stop host", C.MD_STYLE_DESTRUCTIVE, -1, -136, 20, 106)
 	button(idDeviceSettings, "Device settings…", C.MD_STYLE_DEFAULT, -1, -252, 58, 222)
+	button(idDeviceMute, "Mute", C.MD_STYLE_DEFAULT, -1, -252, 96, 106)
+	button(idDeviceDeafen, "Deafen", C.MD_STYLE_DEFAULT, -1, -136, 96, 106)
 
 	button(idAudio, "Audio", C.MD_STYLE_TAB, -1, 16, 152, 108)
 	button(idConnection, "Connection", C.MD_STYLE_TAB, -1, 132, 152, 124)
@@ -1086,6 +1098,10 @@ func (u *desktopWindow) action(id int) {
 		u.selectPage(3)
 	case idDeviceSettings:
 		u.openPhoneSettings()
+	case idDeviceMute:
+		u.toggleDeviceAudio(true, false)
+	case idDeviceDeafen:
+		u.toggleDeviceAudio(false, true)
 	case idPhoneSettingsBack:
 		u.selectPage(2)
 	case idPhoneSettingsApply:
@@ -1197,7 +1213,11 @@ func (u *desktopWindow) action(id int) {
 			if u.closing || u.destroyed {
 				return
 			}
-			u.showErr(u.controller.Command(Command{Action: "revoke", Value: key}))
+			if err := u.controller.Command(Command{Action: "revoke", Value: key}); err != nil {
+				u.showErr(err)
+			} else {
+				u.clearSavedDeviceAudio(key)
+			}
 		}
 	case idCopy:
 		if state.Link != "" {

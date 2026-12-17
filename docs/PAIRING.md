@@ -92,7 +92,7 @@ Android **Forget saved connection** clears its saved host, phone signing identit
 and paused-resume ticket. Windows may still list the old public key; remove it
 with `devices` and `revoke`. Forget cannot claim remote revocation. One saved host
 is supported on each phone client; desktop hosts accept up to 16 approved
-phones and one active stream at a time.
+phones and up to 4 concurrent active streams at a time (one per phone).
 
 ## QR setup and manual fallback
 
