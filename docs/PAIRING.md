@@ -59,7 +59,7 @@ console host, not an installed Windows Service.
 | `reject <request-id>` | Reject it and close that enrollment window |
 | `devices` | List approved phone labels and full public-key fingerprints |
 | `revoke <full-phone-key>` | Remove approval, close enrollment and stop that phone's active stream |
-| `revoke-all` | Remove all phone approvals, close enrollment and stop the active stream; keep listening with the same Windows identity |
+| `revoke-all` | Remove all phone approvals, close enrollment and stop all active streams; keep listening with the same Windows identity |
 | `quit` or Ctrl+C | Stop the listener; retain approved identities |
 
 There is no network approval/revocation API. Commands belong to the running
@@ -69,8 +69,8 @@ previously paired devices can still connect.
 
 To free all 16 pairing slots without knowing the phone fingerprints, enter
 `revoke-all` in the running server console, then `pair` to open a fresh approval
-window. Windows prints the number of approvals removed. The active session ends
-with `device_revoked` and its combined log finalizes. All previously approved
+window. Windows prints the number of approvals removed. All active sessions end
+with `device_revoked` and their combined logs finalize. All previously approved
 phones need a fresh invitation and explicit Windows approval.
 
 Alternatively, add `--revoke-all --pair` to your existing
@@ -148,8 +148,8 @@ Over pinned mutually authenticated HTTPS, `POST /pair` sends exactly
 `{"version":1,"secret":"...","label":"Pixel 8"}`. Labels are 1–64 ASCII letters,
 digits, spaces or `._()-`; they cannot insert console controls. Requests are
 bounded to 1 KiB and use a dedicated unauthenticated/enrollment limiter with the
-same 120 requests/minute and four-in-flight bounds (separate from the active
-paired session's limiter). One pending key is allowed per window. A secret does
+same 120 requests/minute and four-in-flight bounds (separate from each paired
+client's limiter). One pending key is allowed per window. A secret does
 not grant playback. Windows prints a fresh 12-hex-character request ID for
 explicit local approval.
 
@@ -179,7 +179,8 @@ bearer header and requires a current paired client identity. Its response retain
 the existing SDP/diagnostic/lifecycle fields and issues a fresh random stream
 credential. `/answer`, `/status` and `/stop` use that credential **and** the same
 TLS client key. An approved second phone cannot take over a stream using its
-credential. Existing size limits, deadlines, one-stream reservation and cleanup
+credential. Existing size limits, deadlines, per-phone session reservation (up
+to 4 concurrent active streams; legacy v2 remains single-stream), and cleanup
 rules in [PROTOCOL.md](PROTOCOL.md) remain in force. SDP/media fingerprints are
 exchanged directly through this authenticated control connection; WebRTC owns
 DTLS-SRTP media encryption. Microphone return and duplex use this same paired

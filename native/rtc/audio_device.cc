@@ -143,7 +143,6 @@ bool AudioDevice::SetMicrophoneMuted(bool muted) {
   uint64_t desired = previous;
   if (((previous & 1) != 0) != enabled) {
     desired = (((previous >> 1) + 1) << 1) | (enabled ? 1 : 0);
-    return_gate_.store(desired, std::memory_order_release);
   }
   std::shared_ptr<BridgeMixer> mixer;
   uint64_t required_mixer_rev = 0;
@@ -162,6 +161,9 @@ bool AudioDevice::SetMicrophoneMuted(bool muted) {
       return false;
     }
     required_mixer_rev = rev;
+  }
+  if (desired != previous) {
+    return_gate_.store(desired, std::memory_order_release);
   }
   auto ready = [&] {
     if (applied_gate_.load(std::memory_order_acquire) != desired) return false;

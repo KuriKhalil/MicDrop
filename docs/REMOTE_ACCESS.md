@@ -59,7 +59,7 @@ Responses use `Cache-Control: no-store`; tokens must never appear in URLs or log
 
 Disconnect, timeout, shutdown or a protocol/limit violation closes both matched
 sockets. There is no retained queue for reconnecting clients. The host adapter
-uses bounded reconnect/backoff for idle registration and at most four accepted
+uses bounded reconnect/backoff for idle registration and at most eight accepted
 or pending tunnels. Stop closes local audio immediately and uses a separate,
 bounded authenticated request to Windows.
 
@@ -70,7 +70,7 @@ bounded authenticated request to Windows.
 | Configuration | 64 KiB; 1–16 routes; all host/client tokens distinct |
 | Accepted TCP connections | 160, including TLS handshakes and ordinary requests |
 | HTTP headers | 4 KiB configured maximum; five-second header deadline |
-| Requests | Global 60/second with burst 120; per token 12/second with burst 24 |
+| Requests | Global 60/second per route with burst 120; per token 12/second with burst 24 |
 | WebSockets per route | Eight host and eight client sockets, including waiters |
 | Waiting for opposite role | 25 seconds |
 | Active socket | 30 seconds without application data; five-second write deadline; one-hour absolute lifetime |

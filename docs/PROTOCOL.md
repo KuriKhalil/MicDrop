@@ -86,7 +86,7 @@ The same approved phone must own every request, alongside the current session
 bearer. Offer requests are bounded to 1 KiB, SDP to 64 KiB, answer JSON to 96 KiB;
 existing TLS, Origin/query rejection and shared rate/concurrency limits remain.
 Stop, revocation, device failure, closed peers and expired sessions reject late
-recovery. The native ABI is 8; restarting before the original answer is rejected.
+recovery. The native ABI is 9; restarting before the original answer is rejected.
 
 The cable is muted/reset before generating a restart offer. Unmute is unavailable
 while its answer is pending. After connected media returns, Android re-verifies
@@ -272,8 +272,10 @@ to 1 KiB. Stop JSON remains bounded to 1 KiB unless the offer advertised
 Allowed reasons are `user_stop`, `user_pause`, `focus_loss`,
 `focus_loss_transient`, `focus_loss_permanent`, `output_lost`,
 `service_stopped`, and `connection_failed`; an omitted reason retains legacy
-user-stop behavior. Unknown fields/reasons fail. The host allows four
-in-flight handlers and 120 requests per minute total. It rejects plaintext,
+user-stop behavior. Unknown fields/reasons fail. On paired v3 hosts each
+approved client SPKI gets its own limiter of four in-flight handlers and 120
+requests per minute (legacy v2 listeners and unauthenticated `/pair` callers
+share a single four-in-flight, 120-requests-per-minute bucket). It rejects plaintext,
 browser Origin headers, query strings, unknown endpoints, and unauthenticated
 commands. HTTP header/body and native operation timeouts are bounded. No cookies,
 redirects, invitation-in-URL requests, audio uploads, or retained recordings are
@@ -451,8 +453,9 @@ Each accepted, authenticated, well-formed offer reserves a new session and start
 its unique log before native peer initialization. Unauthorized, malformed, expired
 or busy attempts and an idle listener create no logs or peers. Initialization
 failure finalizes that log. Log failure permits playback with copy-report fallback.
-Stop or watchdog failure releases the peer and finalizes the log, then returns the
-host to idle. Cleanup runs separately from the Stop acknowledgment. Paired v3 hosts accept up
+Stop or watchdog failure releases the peer and finalizes the log; on legacy v2
+hosts this returns the host to idle, and on paired v3 hosts it returns the host
+to idle once no other paired sessions remain active. Cleanup runs separately from the Stop acknowledgment. Paired v3 hosts accept up
 to 4 concurrent sessions (one per paired phone SPKI fingerprint, each with its
 own session token and per-client request budget); a duplicate offer from an
 already-active phone or a 5th concurrent offer receives HTTP 423, and presenting
@@ -462,8 +465,9 @@ concurrent offer until cleanup completes.
 A fresh 32-byte session secret and fresh report sequence accompany every offer;
 old credentials cannot stop, answer, report to, or extend the next stream. Only
 `/offer` accepts the reusable credential. Request limits belong to the listener
-and do not reset between streams. Offers are never automatically retried: a lost
-response may leave an accepted setup occupying the host for up to 45 seconds.
+(per paired client SPKI on v3) and do not reset between streams. Offers are never
+automatically retried: a lost response may leave an accepted setup occupying the
+host (v2) or that phone's session slot (one of 4 on v3) for up to 45 seconds.
 On host shutdown Windows releases native capture before draining active HTTP
 handlers for up to two seconds, allowing acknowledgments to flush.
 

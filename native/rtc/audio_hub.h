@@ -38,19 +38,32 @@ inline constexpr int32_t kHubErrOutOfMemory = -2147024882;  // E_OUTOFMEMORY
 inline bool SameEndpointId(const char* a, const char* b) {
   if (!a || !b) return a == b;
 #ifdef _WIN32
-  return _stricmp(a, b) == 0;
+  while (*a && *b) {
+    unsigned char ca = static_cast<unsigned char>(*a++);
+    unsigned char cb = static_cast<unsigned char>(*b++);
+    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+    if (ca != cb) return false;
+  }
+  return *a == *b;
 #else
-  return strcasecmp(a, b) == 0;
+  return std::strcmp(a, b) == 0;
 #endif
 }
 
 inline std::string NormalizeEndpointKey(const std::string& id) {
+#ifdef _WIN32
   std::string key;
   key.reserve(id.size());
   for (char ch : id) {
-    key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    unsigned char c = static_cast<unsigned char>(ch);
+    if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+    key.push_back(static_cast<char>(c));
   }
   return key;
+#else
+  return id;
+#endif
 }
 
 // Unity gain below 0.85 (-1.4 dBFS) with a C1 tanh knee into [-1, 1],
@@ -166,12 +179,8 @@ class CaptureHub {
 
   void RequestCancel() {
     cancelled_.store(true, std::memory_order_release);
-    mdw_cancel* c = nullptr;
-    {
-      std::lock_guard lock(cancel_mutex_);
-      c = cancel_;
-    }
-    if (c) mdw_cancel_request(c);
+    std::lock_guard lock(cancel_mutex_);
+    if (cancel_) mdw_cancel_request(cancel_);
   }
 
   void StopAndJoin() {
@@ -208,7 +217,7 @@ class CaptureHub {
     } catch (...) {
       result = 1;
     }
-    if (result == 1) {
+    if (result != 2) {
       std::lock_guard lock(slots_mutex_);
       failed_ = true;
       for (auto& slot : slots_) {
@@ -255,14 +264,18 @@ class CaptureHub {
         ++active;
       }
     }
-    return active > 0 ? 0 : 1;
+    if (active == 0) {
+      self.failed_ = true;
+      return 1;
+    }
+    return 0;
   }
 
   static int Packet(void* context, const float* samples, uint32_t frames, uint32_t flags) {
     auto& self = *static_cast<CaptureHub*>(context);
     if ((flags & 1) != 0) self.filled_ = 0;  // AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY
     const uint32_t channels = self.source_channels_;
-    if (channels == 0 || !self.resampler_) return 1;
+    if (channels == 0 || !self.resampler_ || (frames > 0 && !samples)) return 1;
     for (uint32_t frame = 0; frame < frames; ++frame) {
       const auto mixed = self.matrix_.Mix(samples + static_cast<size_t>(frame) * channels);
       self.input_[self.filled_ * 2] = pcm::to_pcm16(mixed[0]);
@@ -516,12 +529,8 @@ class BridgeMixer {
 
   void RequestCancel() {
     cancelled_.store(true, std::memory_order_release);
-    mdw_cancel* c = nullptr;
-    {
-      std::lock_guard lock(cancel_mutex_);
-      c = cancel_;
-    }
-    if (c) mdw_cancel_request(c);
+    std::lock_guard lock(cancel_mutex_);
+    if (cancel_) mdw_cancel_request(cancel_);
   }
 
   void StopAndJoin() {

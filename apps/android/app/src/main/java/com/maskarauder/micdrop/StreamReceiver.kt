@@ -730,8 +730,8 @@ internal class StreamReceiver(
                 }
                 if (closed.get()) break
                 if (phoneControlEnabled) host.optJSONObject("phone_control_command")?.let { phoneControl?.receive(it) }
-                val hostMuted = host.optBoolean("host_muted")
-                val hostDeafened = host.optBoolean("host_deafened")
+                val hostMuted = (host.opt("host_muted") as? Boolean) == true
+                val hostDeafened = (host.opt("host_deafened") as? Boolean) == true
                 if (hostMuted != publishedHostMuted || hostDeafened != publishedHostDeafened) {
                     publishedHostMuted = hostMuted; publishedHostDeafened = hostDeafened
                     onHostAudioState(hostMuted, hostDeafened)

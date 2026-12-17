@@ -198,7 +198,18 @@ try {
     # Ignore exclusions for the explicit package scans, without weakening the
     # persistent VM's real-time protection or changing its preferences.
     Update-DefenderSignatures
-    $status = Get-MpComputerStatus
+    $status = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $status = Get-MpComputerStatus
+        if ($status -and $null -ne $status.AntivirusSignatureLastUpdated) { break }
+        if ($attempt -lt 3) {
+            Write-Warning "Defender signature timestamp unavailable (attempt $attempt of 3); retrying in 10 seconds."
+            Start-Sleep -Seconds 10
+        }
+    }
+    if (-not $status -or $null -eq $status.AntivirusSignatureLastUpdated) {
+        throw 'Defender signature timestamp is unavailable.'
+    }
     $signatureTime = $status.AntivirusSignatureLastUpdated.ToUniversalTime()
     $report.scanner = [ordered]@{
         engine = $status.AMEngineVersion

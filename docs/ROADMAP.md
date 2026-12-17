@@ -1,12 +1,13 @@
 # Current roadmap
 
-MicDrop `0.1.0` is publicly released across Windows 11 x64 (`MicDrop.exe`
+MicDrop is publicly released across Windows 11 x64 (`MicDrop.exe`
 installer and portable ZIP on GitHub Releases), Android ([Google Play](https://play.google.com/store/apps/details?id=com.maskarauder.micdrop),
 plus the free `.dev` sideload APK on GitHub Releases), and iPhone ([App Store](https://apps.apple.com/us/app/micdrop-audio/id6834570593)
 as `MicDrop Audio`, plus TestFlight / optional unsigned IPA on GitHub Releases),
 with **experimental** Linux x64 (GTK3 `micdrop-host desktop` + CLI) and Apple
 Silicon macOS 14.2+ (AppKit `MicDrop.app` + CLI) hosts. Features include desktop
-playback, phone microphone return and duplex, paired LAN, opt-in remote access,
+playback, phone microphone return and duplex, up to four simultaneous paired
+phones with independent per-device mute/deafen, paired LAN, opt-in remote access,
 native desktop controls, and phone diagnostics screens.
 
 Windows/Android LAN and remote streaming have passed functional checks on tested

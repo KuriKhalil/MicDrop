@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/maskarauder/MicDrop/internal/desktop"
@@ -61,6 +62,9 @@ func (d *desktopStream) command(command desktop.Command, manager *pairing.Manage
 			err = control.SetHostAudioMute(command.Value, command.Audio.Muted, command.Audio.Deafened)
 		}
 		if err != nil {
+			actual := control.HostAudioMute(command.Value)
+			synced := desktop.DeviceAudioState{Muted: actual.Muted, Deafened: actual.Deafened}
+			d.emit(desktop.Event{Kind: "device_audio", PhoneKey: command.Value, Audio: &synced})
 			d.emit(desktop.Event{Kind: "message", Message: err.Error()})
 		}
 		return
@@ -202,7 +206,7 @@ func desktopBackend(directory string) desktop.Backend {
 			output := &desktopErrors{}
 			code := runStreamControlled(ctx, args, io.Discard, output, &desktopStream{Commands: commands, Emit: emit, DeviceAudio: initialAudio})
 			if code != 0 {
-				return fmt.Errorf("host stopped: %s", strings.TrimSpace(output.text))
+				return fmt.Errorf("host stopped: %s", strings.TrimSpace(output.String()))
 			}
 			return nil
 		},
@@ -221,14 +225,14 @@ func desktopBackend(directory string) desktop.Backend {
 		ImportRemote: func(path string) error {
 			output := &desktopErrors{}
 			if runRemote([]string{"import", "--config", path}, io.Discard, output) != 0 {
-				return errors.New(strings.TrimSpace(output.text))
+				return errors.New(strings.TrimSpace(output.String()))
 			}
 			return nil
 		},
 		ForgetRemote: func() error {
 			output := &desktopErrors{}
 			if runRemote([]string{"forget"}, io.Discard, output) != 0 {
-				return errors.New(strings.TrimSpace(output.text))
+				return errors.New(strings.TrimSpace(output.String()))
 			}
 			return nil
 		},
@@ -237,12 +241,23 @@ func desktopBackend(directory string) desktop.Backend {
 
 // The UI displays bounded stderr only. stdout contains private invitations and
 // goes to io.Discard; a GUI must never scrape console text to drive authorization.
-type desktopErrors struct{ text string }
+type desktopErrors struct {
+	mu   sync.Mutex
+	text string
+}
 
 func (e *desktopErrors) Write(p []byte) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.text += string(p)
 	if len(e.text) > 8192 {
 		e.text = e.text[len(e.text)-8192:]
 	}
 	return len(p), nil
+}
+
+func (e *desktopErrors) String() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.text
 }

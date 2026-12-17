@@ -325,7 +325,18 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 		}
 	}
 	if ui != nil {
+		var allowed map[string]bool
+		if manager != nil {
+			devices := manager.Devices()
+			allowed = make(map[string]bool, len(devices))
+			for _, dev := range devices {
+				allowed[dev.Fingerprint] = true
+			}
+		}
 		for key, audio := range ui.DeviceAudio {
+			if allowed != nil && !allowed[key] {
+				continue
+			}
 			_ = control.SetHostAudioMute(key, audio.Muted, audio.Deafened)
 		}
 	}
@@ -401,6 +412,13 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 		ui.emit(desktop.Event{Kind: "ready", Message: message})
 		ui.phones(manager)
 	}
+	type watchdogResult struct {
+		statuses []session.SessionStatus
+		phones   map[uint64]session.PhoneStatus
+		err      error
+	}
+	watchdogCh := make(chan watchdogResult, 1)
+	watchdogRunning := false
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -431,10 +449,15 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintln(stderr, "Control listener stopped")
 			return 1
 		case <-ticker.C:
-			statuses, checkErr := control.CheckAll()
-			if len(statuses) > 0 {
+			if watchdogRunning {
+				continue
+			}
+			watchdogRunning = true
+			includePhones := ui != nil
+			go func() {
+				statuses, checkErr := control.CheckAll()
 				var phones map[uint64]session.PhoneStatus
-				if ui != nil {
+				if includePhones && len(statuses) > 0 {
 					if list := control.PhoneStatuses(); len(list) > 0 {
 						phones = make(map[uint64]session.PhoneStatus, len(list))
 						for _, phone := range list {
@@ -442,21 +465,24 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 						}
 					}
 				}
-				for _, entry := range statuses {
-					status := entry.Status
-					ui.emit(desktop.Event{Kind: "session_status", Session: entry.Session, PhoneKey: entry.Client, State: status.State})
-					if phone, ok := phones[entry.Session]; ok {
-						row := desktopPhoneState(&phone, &status)
-						ui.emit(desktop.Event{Kind: "phone_state", Session: entry.Session, PhoneKey: entry.Client, Connection: &row})
-					}
-					if !*paired {
-						_ = writeJSON(stdout, &status)
-					}
+				watchdogCh <- watchdogResult{statuses: statuses, phones: phones, err: checkErr}
+			}()
+		case res := <-watchdogCh:
+			watchdogRunning = false
+			for _, entry := range res.statuses {
+				status := entry.Status
+				ui.emit(desktop.Event{Kind: "session_status", Session: entry.Session, PhoneKey: entry.Client, State: status.State})
+				if phone, ok := res.phones[entry.Session]; ok {
+					row := desktopPhoneState(&phone, &status)
+					ui.emit(desktop.Event{Kind: "phone_state", Session: entry.Session, PhoneKey: entry.Client, Connection: &row})
+				}
+				if !*paired {
+					_ = writeJSON(stdout, &status)
 				}
 			}
-			if checkErr != nil {
+			if res.err != nil {
 				reason = "connection_link_expired"
-				fmt.Fprintln(stdout, checkErr)
+				fmt.Fprintln(stdout, res.err)
 				return 0
 			}
 		}

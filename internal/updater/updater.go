@@ -295,7 +295,11 @@ func (c *Client) validateFetchURL(raw string) error {
 	}
 	host := strings.ToLower(u.Hostname())
 	if !allowedHosts[host] {
-		return fmt.Errorf("update host %q is not allowed", host)
+		displayHost := host
+		if len(displayHost) > 128 {
+			displayHost = displayHost[:128] + "…"
+		}
+		return fmt.Errorf("update host %q is not allowed", displayHost)
 	}
 	if host == "github.com" {
 		if strings.Contains(u.Path, "..") || !strings.HasPrefix(u.Path, "/maskarauder/MicDrop/releases/") {

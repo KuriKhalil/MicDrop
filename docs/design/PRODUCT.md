@@ -4,7 +4,7 @@
 > [project overview](../../README.md), [current roadmap](../ROADMAP.md), and
 > [testing guide](../BETA_TESTING.md) for the supported release.
 
-Status: MicDrop `0.1.0` is live on Windows 11, Android (Google Play), and iPhone (Apple App Store), with experimental Linux x64 and Apple Silicon macOS 14.2+ desktop/CLI hosts; see the [current roadmap](../ROADMAP.md). Requirement IDs below remain stable; physical latency, unavailable hardware and other deferred checks retain their documented limits.
+Status: MicDrop is live on Windows 11, Android (Google Play), and iPhone (Apple App Store), with experimental Linux x64 and Apple Silicon macOS 14.2+ desktop/CLI hosts; see the [current roadmap](../ROADMAP.md). Requirement IDs below remain stable; physical latency, unavailable hardware and other deferred checks retain their documented limits.
 
 ## Purpose and audience
 
@@ -75,8 +75,9 @@ scope boundaries, not permanent exclusions.
 ## Post-release direction
 
 The requested long-term goal is separate client and server apps that can run
-simultaneously on a supported device. Begin by evaluating multiple phones
-connected to one host, then an Android server app and phone-to-phone sessions.
+simultaneously on a supported device. Up to four concurrent paired phones per
+desktop host shipped in `0.1.3` (`D053`); remaining post-release direction
+covers an Android server app and phone-to-phone sessions.
 An intermediate device could explicitly bridge its client and server apps to
 form a chain of audio tunnels. Each app session connects and authenticates only
 with its immediate peer; playback and microphone return use the same duplex
