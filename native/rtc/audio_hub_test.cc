@@ -132,8 +132,8 @@ int TestCaptureHub() {
   if (!WaitFor([&] { return c3.fail_calls.load() == 1; })) return 16;
 
   auto h4 = registry.Attach("Speaker-A", &c4);
-  if (!h4 || h4.get() == h3.get() || starts.load() != 3 ||
-      !WaitFor([&] { return c4.format_calls.load() == 1; })) {
+  if (!h4 || h4.get() == h3.get() ||
+      !WaitFor([&] { return c4.format_calls.load() == 1; }) || starts.load() != 3) {
     return 17;
   }
   registry.Detach(h3, &c3);
@@ -304,8 +304,8 @@ int TestBridgeMixer() {
     if (c.last_hr.load() != -12345 || c.last_op != "simulated cable loss") return 36;
   }
   auto md = registry.Attach("Cable-1", &d, 0);
-  if (!md || md.get() == mc.get() || starts.load() != 3 ||
-      !WaitFor([&] { return md->AppliedRevision() >= 1; })) {
+  if (!md || md.get() == mc.get() ||
+      !WaitFor([&] { return md->AppliedRevision() >= 1; }) || starts.load() != 3) {
     return 37;
   }
   registry.Detach(mc, &c);
