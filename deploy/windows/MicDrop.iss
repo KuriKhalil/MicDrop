@@ -128,7 +128,11 @@ Name: "{#DesktopDirectory}\{#ProductName}"; Filename: "{app}\MicDrop.exe"; Worki
 ; Offered on the last page; silent runs never start the app. Setup still holds
 ; the app's instance mutex and pairing lock here, so release them first or the
 ; new copy would see itself as already running.
-Filename: "{app}\MicDrop.exe"; Description: "Start MicDrop"; Flags: nowait postinstall skipifsilent; Check: not IsRemoving; BeforeInstall: ReleaseGuards
+; An in-app update that stopped a running host passes /RESUMEHOST=1, and then
+; the same box starts that host again, in the notification area, as sign-in
+; startup does. Only one of the two entries is ever offered.
+Filename: "{app}\MicDrop.exe"; Description: "Start MicDrop"; Flags: nowait postinstall skipifsilent; Check: not IsRemoving and not ResumingHost; BeforeInstall: ReleaseGuards
+Filename: "{app}\MicDrop.exe"; Parameters: "desktop --background"; Description: "Start MicDrop and its host again"; Flags: nowait postinstall skipifsilent; Check: not IsRemoving and ResumingHost; BeforeInstall: ReleaseGuards
 
 [InstallDelete]
 ; Remove only known files shipped by previous packages, after ownership guards.
@@ -323,6 +327,13 @@ end;
 function IsRemoving: Boolean;
 begin
   Result := MaintenanceAction = 'uninstall';
+end;
+
+{ Passed by MicDrop's Install update when it stopped a running host for this
+  update (internal/updater/setup_switch.go). }
+function ResumingHost: Boolean;
+begin
+  Result := ExpandConstant('{param:RESUMEHOST|0}') = '1';
 end;
 
 function RemoveDesktopShortcut: Boolean;

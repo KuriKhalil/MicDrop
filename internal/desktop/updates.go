@@ -260,9 +260,14 @@ func (m *updateManager) Dismiss() {
 // can end while the user is being asked, and what they confirmed may have been withdrawn or
 // replaced by then. If the installer then does not start (a failed download, check or launch)
 // and the manager is not closing, TakeError returns the reason once Installing has cleared.
-func (m *updateManager) StartInstall(rel updater.Release) bool {
+// The installer asks resumeHost from this install's goroutine, just before it starts, whether
+// it should offer to start the host again at its end; nil means no.
+func (m *updateManager) StartInstall(rel updater.Release, resumeHost func() bool) bool {
 	if m == nil || m.backend.InstallUpdate == nil {
 		return false
+	}
+	if resumeHost == nil {
+		resumeHost = func() bool { return false }
 	}
 	m.mu.Lock()
 	if m.installing || m.ctx.Err() != nil || m.available == nil || *m.available != rel {
@@ -280,7 +285,7 @@ func (m *updateManager) StartInstall(rel updater.Release) bool {
 	m.notifyWake()
 
 	go func() {
-		err := installFn(ctx, rel, func(stage string) {
+		err := installFn(ctx, rel, resumeHost, func(stage string) {
 			m.mu.Lock()
 			changed := false
 			if m.installing && stage != "" {

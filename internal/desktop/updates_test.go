@@ -33,7 +33,7 @@ func TestUpdateManagerLifecycleBannerAndDeduplicatedNotice(t *testing.T) {
 			calls.Add(1)
 			return rel, nil
 		},
-		InstallUpdate: func(_ context.Context, got updater.Release, progress func(string)) error {
+		InstallUpdate: func(_ context.Context, got updater.Release, _ func() bool, progress func(string)) error {
 			if got.Version != "0.2.0" {
 				return errors.New("wrong version")
 			}
@@ -87,7 +87,7 @@ func TestUpdateManagerLifecycleBannerAndDeduplicatedNotice(t *testing.T) {
 	}
 
 	// Install runs in background and clears installing state cleanly.
-	if !m.StartInstall(*rel) {
+	if !m.StartInstall(*rel, nil) {
 		t.Fatal("StartInstall did not start the install")
 	}
 	select {
@@ -135,17 +135,17 @@ func TestUpdateManagerReportsFailedInstallOnce(t *testing.T) {
 	release := make(chan struct{})
 	m := offering(Backend{
 		CanInstall: true,
-		InstallUpdate: func(context.Context, updater.Release, func(string)) error {
+		InstallUpdate: func(context.Context, updater.Release, func() bool, func(string)) error {
 			<-release
 			return failure
 		},
 	})
 	defer m.Close()
 
-	if !m.StartInstall(testUpdateRelease()) {
+	if !m.StartInstall(testUpdateRelease(), nil) {
 		t.Fatal("StartInstall did not start the install")
 	}
-	if m.StartInstall(testUpdateRelease()) {
+	if m.StartInstall(testUpdateRelease(), nil) {
 		t.Fatal("a second install started while the first was running")
 	}
 	if err := m.TakeError(); err != nil || !m.Snapshot().Installing {
@@ -172,7 +172,7 @@ func TestUpdateManagerNewInstallDropsEarlierFailure(t *testing.T) {
 	outcomes := make(chan error)
 	m := offering(Backend{
 		CanInstall: true,
-		InstallUpdate: func(ctx context.Context, _ updater.Release, _ func(string)) error {
+		InstallUpdate: func(ctx context.Context, _ updater.Release, _ func() bool, _ func(string)) error {
 			select {
 			case err := <-outcomes:
 				return err
@@ -183,7 +183,7 @@ func TestUpdateManagerNewInstallDropsEarlierFailure(t *testing.T) {
 	})
 	defer m.Close()
 
-	if !m.StartInstall(testUpdateRelease()) {
+	if !m.StartInstall(testUpdateRelease(), nil) {
 		t.Fatal("StartInstall did not start the install")
 	}
 	outcomes <- errors.New("download interrupted")
@@ -194,7 +194,7 @@ func TestUpdateManagerNewInstallDropsEarlierFailure(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !m.StartInstall(testUpdateRelease()) {
+	if !m.StartInstall(testUpdateRelease(), nil) {
 		t.Fatal("a second install did not start after the first failed")
 	}
 	if err := m.TakeError(); err != nil {
@@ -206,12 +206,12 @@ func TestUpdateManagerReportsNothingAfterClose(t *testing.T) {
 	release := make(chan struct{})
 	m := offering(Backend{
 		CanInstall: true,
-		InstallUpdate: func(context.Context, updater.Release, func(string)) error {
+		InstallUpdate: func(context.Context, updater.Release, func() bool, func(string)) error {
 			<-release
 			return errors.New("download interrupted")
 		},
 	})
-	if !m.StartInstall(testUpdateRelease()) {
+	if !m.StartInstall(testUpdateRelease(), nil) {
 		t.Fatal("StartInstall did not start the install")
 	}
 	m.Close()
@@ -226,8 +226,56 @@ func TestUpdateManagerReportsNothingAfterClose(t *testing.T) {
 	if err := m.TakeError(); err != nil {
 		t.Fatalf("a failure was reported after the window closed: %v", err)
 	}
-	if m.StartInstall(testUpdateRelease()) {
+	if m.StartInstall(testUpdateRelease(), nil) {
 		t.Fatal("an install started after the window closed")
+	}
+}
+
+// The installer learns whether to bring the host back when setup is about to
+// start, not when the install was confirmed: a download leaves time for a Stop.
+func TestUpdateManagerAsksAboutTheHostWhenTheInstallerStarts(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		asked            bool // Whether the caller has a question to pass on.
+		atClick, atSetup bool // Its answer then, and once the download is over.
+	}{
+		{name: "host stopped during the download", asked: true, atClick: true, atSetup: false},
+		{name: "host started during the download", asked: true, atClick: false, atSetup: true},
+		{name: "host running throughout", asked: true, atClick: true, atSetup: true},
+		{name: "no question", asked: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hostDueBack atomic.Bool
+			hostDueBack.Store(tc.atClick)
+			downloaded, answers := make(chan struct{}), make(chan bool, 1)
+			m := offering(Backend{
+				CanInstall: true,
+				InstallUpdate: func(_ context.Context, _ updater.Release, resumeHost func() bool, _ func(string)) error {
+					<-downloaded
+					answers <- resumeHost()
+					return nil
+				},
+			})
+			defer m.Close()
+
+			var question func() bool
+			if tc.asked {
+				question = hostDueBack.Load
+			}
+			if !m.StartInstall(testUpdateRelease(), question) {
+				t.Fatal("StartInstall did not start the install")
+			}
+			hostDueBack.Store(tc.atSetup)
+			close(downloaded)
+			select {
+			case got := <-answers:
+				if got != tc.atSetup {
+					t.Fatalf("the installer heard %v, want %v", got, tc.atSetup)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("the installer never asked")
+			}
+		})
 	}
 }
 
@@ -257,7 +305,7 @@ func TestUpdateManagerInstallsOnlyTheReleaseOnOffer(t *testing.T) {
 			m := newUpdateManager(Backend{
 				CanInstall:  true,
 				CheckUpdate: func(context.Context, bool) (*updater.Release, error) { return latest, nil },
-				InstallUpdate: func(_ context.Context, rel updater.Release, _ func(string)) error {
+				InstallUpdate: func(_ context.Context, rel updater.Release, _ func() bool, _ func(string)) error {
 					installed <- rel
 					return nil
 				},
@@ -267,7 +315,7 @@ func TestUpdateManagerInstallsOnlyTheReleaseOnOffer(t *testing.T) {
 			latest = tc.latest
 			m.runCheck(true)
 
-			if started := m.StartInstall(confirmed); started != tc.starts {
+			if started := m.StartInstall(confirmed, nil); started != tc.starts {
 				t.Fatalf("StartInstall = %v, want %v", started, tc.starts)
 			}
 			wait := 50 * time.Millisecond
@@ -306,7 +354,7 @@ func TestUpdateManagerIgnoresCheckThatEndsDuringInstall(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		},
-		InstallUpdate: func(ctx context.Context, _ updater.Release, _ func(string)) error {
+		InstallUpdate: func(ctx context.Context, _ updater.Release, _ func() bool, _ func(string)) error {
 			select {
 			case <-finish:
 			case <-ctx.Done():
@@ -329,7 +377,7 @@ func TestUpdateManagerIgnoresCheckThatEndsDuringInstall(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the second check did not start")
 	}
-	if !m.StartInstall(rel) {
+	if !m.StartInstall(rel, nil) {
 		t.Fatal("StartInstall did not start the install")
 	}
 	installing := m.Snapshot()
@@ -498,7 +546,7 @@ func TestUpdateManagerAutomaticCheckTakesBackWithdrawnOffer(t *testing.T) {
 	m := newUpdateManager(Backend{
 		CanInstall:    true,
 		CheckUpdate:   client.Check,
-		InstallUpdate: func(context.Context, updater.Release, func(string)) error { return nil },
+		InstallUpdate: func(context.Context, updater.Release, func() bool, func(string)) error { return nil },
 	})
 	defer m.Close()
 	m.SetAutoCheck(true)

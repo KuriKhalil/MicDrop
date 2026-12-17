@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -212,8 +213,8 @@ type desktopWindow struct {
 	tray                                bool
 	trayStatus                          string
 	busy, closing, destroyed, modal     bool
-	resumeHost                          *stoppedHost // The running host that an install stopped.
-	updateErr                           error        // That install's failure, until failedUpdate lets it be shown.
+	resumeHost                          atomic.Pointer[stoppedHost] // The running host that an install stopped.
+	updateErr                           error                       // That install's failure, until failedUpdate lets it be shown.
 	jobs                                chan uiResult
 	closed                              chan struct{}
 	devices                             []AudioDevice
@@ -818,7 +819,7 @@ func (u *desktopWindow) saveSettings(s Settings) error {
 	if err := SaveSettings(u.directory, s); err != nil {
 		return err
 	}
-	u.resumeHost = nil // See failedUpdate: a Save or Start is the newer choice.
+	u.resumeHost.Store(nil) // See failedUpdate: a Save or Start is the newer choice.
 	u.settings = s
 	u.updates.SetAutoCheck(s.CheckUpdates)
 	return nil
@@ -1109,9 +1110,23 @@ func (u *desktopWindow) stopForUpdate(phase string) {
 	u.updateErr = nil // An earlier install's failure is out of date now.
 	if phase == "ready" || phase == "starting" {
 		shown, err := u.preferences()
-		u.resumeHost = &stoppedHost{u.settings, shown, err == nil}
+		u.resumeHost.Store(&stoppedHost{u.settings, shown, err == nil})
 		u.controller.Stop()
 	}
+}
+
+// resumeAfterUpdate reports whether the update is interrupting a running host,
+// which setup then offers to start again. That is so while the host that the
+// install stopped is still due back (failedUpdate says what cancels that), and
+// while a host is starting or running. The installer asks from its own
+// goroutine just before setup starts, so this reads nothing but resumeHost and
+// the controller, which other goroutines may read.
+func (u *desktopWindow) resumeAfterUpdate() bool {
+	if u.resumeHost.Load() != nil {
+		return true
+	}
+	phase := u.controller.Snapshot().Phase
+	return phase == "starting" || phase == "ready"
 }
 
 // failedUpdate returns a failed install's error when it is time to show it: no
@@ -1128,11 +1143,11 @@ func (u *desktopWindow) failedUpdate() error {
 	if u.updateErr == nil || u.modal || u.closing || u.destroyed {
 		return nil
 	}
-	if host := u.resumeHost; host != nil {
+	if host := u.resumeHost.Load(); host != nil {
 		if u.busy || u.controller.Snapshot().Phase == "stopping" {
 			return nil
 		}
-		u.resumeHost = nil
+		u.resumeHost.Store(nil)
 		if shown, err := u.preferences(); shown == host.shown && (err == nil) == host.valid {
 			_ = u.controller.Start(host.settings)
 		}
@@ -1175,7 +1190,7 @@ func (u *desktopWindow) action(id int) {
 			u.showErr(err)
 		}
 	case idStop:
-		u.resumeHost = nil
+		u.resumeHost.Store(nil)
 		u.controller.Stop()
 	case idSave:
 		if !u.busy && state.Phase == "stopped" {
@@ -1197,7 +1212,7 @@ func (u *desktopWindow) action(id int) {
 		if path == "" || u.closing || u.destroyed || u.busy || u.controller.Snapshot().Phase != "stopped" {
 			return
 		}
-		u.resumeHost = nil
+		u.resumeHost.Store(nil)
 		u.work(func() uiResult {
 			return uiResult{err: u.backend.ImportRemote(path), message: "Remote config imported. Enable remote connections and save."}
 		})
@@ -1209,7 +1224,7 @@ func (u *desktopWindow) action(id int) {
 			if u.closing || u.destroyed || u.busy || u.controller.Snapshot().Phase != "stopped" {
 				return
 			}
-			u.resumeHost = nil
+			u.resumeHost.Store(nil)
 			u.work(func() uiResult {
 				return uiResult{err: u.backend.ForgetRemote(), message: "Remote config removed."}
 			})
@@ -1322,7 +1337,7 @@ func (u *desktopWindow) action(id int) {
 				u.showErr(errors.New("disconnect or stop the active phone session before installing an update"))
 				return
 			}
-			if u.updates.StartInstall(*snap.Available) {
+			if u.updates.StartInstall(*snap.Available, u.resumeAfterUpdate) {
 				u.stopForUpdate(state.Phase)
 			} else {
 				u.showErr(errors.New("the update on offer changed while you were deciding, so nothing was installed"))
@@ -1630,7 +1645,7 @@ func desktopProcedure(hwnd uintptr, message uint32, wparam, lparam uintptr) uint
 	case 0x11:
 		// A normal Exit remains asynchronous. Windows logoff gets a bounded cleanup
 		// opportunity; process termination will release any remaining OS resources.
-		u.resumeHost = nil
+		u.resumeHost.Store(nil)
 		select {
 		case <-u.controller.Stop():
 		case <-time.After(5 * time.Second):

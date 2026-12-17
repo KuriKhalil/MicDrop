@@ -411,6 +411,13 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $appRoot 'latency-tools'))) 'Repair left an empty legacy tools directory.'
     $checks.Add('Upgrade removes old packaged files, migrates installed CLI startup and preserves personal/unmanaged files')
 
+    # Install update passes /RESUMEHOST=1 after stopping a running host. Only the
+    # last page acts on it, so a silent run with it still starts nothing.
+    Invoke-Installer 'upgrade-asked-to-resume-host' $setup1 $true @('/RESUMEHOST=1')
+    Assert-AppNotStarted
+    Assert-InstalledPayload '0.1.1-dev' $revision1 $source1
+    $checks.Add('Silent upgrade asked to resume the host starts nothing')
+
     # Only these disposable, same-account fixture processes may be stopped.
     # The compile-time --scope prevents touching a real host on the runner.
     $hostFixture = Build-HostFixture 'github.com/maskarauder/MicDrop' 'portable'

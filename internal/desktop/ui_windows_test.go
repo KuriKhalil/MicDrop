@@ -427,7 +427,7 @@ func TestWindowsUpdateBannerAndCheck(t *testing.T) {
 			checks.Add(1)
 			return release, nil
 		},
-		InstallUpdate: func(_ context.Context, _ updater.Release, _ func(string)) error {
+		InstallUpdate: func(_ context.Context, _ updater.Release, _ func() bool, _ func(string)) error {
 			return nil
 		},
 	}

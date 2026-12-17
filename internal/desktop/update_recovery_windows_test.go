@@ -30,6 +30,7 @@ type failedInstall struct {
 	crash    chan error    // Makes the running host fail on its own.
 	cleanup  chan struct{} // Closed to let a stopping host finish.
 	outcomes chan error    // How the running install ends.
+	resume   atomic.Bool   // What the installer heard about the host when setup was due.
 	failure  error
 }
 
@@ -48,9 +49,10 @@ func newFailedInstall(t *testing.T) *failedInstall {
 		<-f.cleanup
 		return nil
 	}})
-	updates := offering(Backend{CanInstall: true, InstallUpdate: func(ctx context.Context, _ updater.Release, _ func(string)) error {
+	updates := offering(Backend{CanInstall: true, InstallUpdate: func(ctx context.Context, _ updater.Release, resumeHost func() bool, _ func(string)) error {
 		select {
 		case err := <-f.outcomes:
+			f.resume.Store(resumeHost()) // The real installer asks as it starts setup.
 			return err
 		case <-ctx.Done(): // Exit cancels a running install.
 			return ctx.Err()
@@ -112,7 +114,7 @@ func (f *failedInstall) nextRun(port int) {
 // answered Yes.
 func (f *failedInstall) confirmInstall() {
 	f.t.Helper()
-	if !f.u.updates.StartInstall(testUpdateRelease()) {
+	if !f.u.updates.StartInstall(testUpdateRelease(), f.u.resumeAfterUpdate) {
 		f.t.Fatal("the install did not start")
 	}
 	f.u.stopForUpdate(f.phase())
@@ -156,7 +158,7 @@ func (f *failedInstall) noRun() {
 		f.t.Fatalf("host started again on port %d", s.Port)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if f.u.resumeHost != nil && !f.u.closing {
+	if f.u.resumeHost.Load() != nil && !f.u.closing {
 		f.t.Fatal("a restart is still pending")
 	}
 }
@@ -280,6 +282,61 @@ func TestFailedInstallLeavesAStopThatWasUnderWay(t *testing.T) {
 	}
 }
 
+// An update that goes through is told to offer the host back where a failed one
+// would put it back: the install stopped a running host, and no Stop or Save
+// has come since. A host that was started during the download counts as well,
+// because setup is about to close that one.
+func TestSetupHearsWhetherTheUpdateInterruptsARunningHost(t *testing.T) {
+	stop := func(f *failedInstall) {
+		f.u.action(idStop)
+		f.stopped()
+	}
+	save := func(f *failedInstall) {
+		f.stopped()
+		if err := f.u.saveSettings(f.u.settings); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	start := func(f *failedInstall) {
+		save(f) // As the Start button does.
+		if err := f.u.controller.Start(f.u.settings); err != nil {
+			f.t.Fatal(err)
+		}
+		f.nextRun(f.u.settings.Port)
+	}
+	for _, tc := range []struct {
+		name   string
+		before func(f *failedInstall) // Before Install update is confirmed.
+		during func(f *failedInstall) // While the installer downloads.
+		want   bool
+	}{
+		{name: "the host was running", want: true},
+		{name: "the host was stopped", before: stop, want: false},
+		{name: "a Stop was under way", before: func(f *failedInstall) { f.u.action(idStop) }, want: false},
+		{name: "Stop during the download", during: stop, want: false},
+		{name: "Save during the download", during: save, want: false},
+		{name: "Start during the download", during: start, want: true},
+		{name: "Start and Stop during the download", during: func(f *failedInstall) { start(f); stop(f) }, want: false},
+		{name: "stopped, then Start during the download", before: stop, during: start, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFailedInstall(t)
+			if tc.before != nil {
+				tc.before(f)
+			}
+			f.confirmInstall()
+			if tc.during != nil {
+				tc.during(f)
+			}
+			f.settled()
+			f.failInstall(nil) // Downloaded and verified: setup starts.
+			if got := f.resume.Load(); got != tc.want {
+				t.Fatalf("setup heard %v about bringing the host back, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A failure that has not been shown yet is out of date once the user starts
 // another install: it must neither be shown nor put the host back while that
 // install is running. The host is still owed its restart if that one fails.
@@ -396,7 +453,7 @@ func newInstallWindow(t *testing.T) *installWindow {
 			release := testUpdateRelease()
 			return &release, nil
 		},
-		InstallUpdate: func(ctx context.Context, _ updater.Release, _ func(string)) error {
+		InstallUpdate: func(ctx context.Context, _ updater.Release, _ func() bool, _ func(string)) error {
 			w.installs.Add(1)
 			if w.stayOpen.Load() {
 				<-w.done

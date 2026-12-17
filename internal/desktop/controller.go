@@ -39,7 +39,7 @@ type Backend struct {
 	ImportRemote  func(string) error
 	ForgetRemote  func() error
 	CheckUpdate   func(context.Context, bool) (*updater.Release, error)
-	InstallUpdate func(context.Context, updater.Release, func(string)) error
+	InstallUpdate func(context.Context, updater.Release, func() bool, func(string)) error // The func() bool is StartInstall's resumeHost.
 	CanInstall    bool
 }
 type Notice struct {

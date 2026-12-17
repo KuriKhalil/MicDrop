@@ -311,8 +311,10 @@ func (c *Client) DownloadAndVerifyInstaller(ctx context.Context, rel Release, pr
 // DownloadAndInstall downloads the verified Windows installer, confirms its
 // Authenticode signature matches the currently running signed MicDrop.exe's
 // publisher Subject DN, and launches the interactive per-user upgrade wizard.
+// It asks resumeHost once, just before the wizard starts, whether the wizard
+// should offer to start the host again when it is done; nil means no.
 // It then waits for the wizard: see setupEnded for what its return means.
-func (c *Client) DownloadAndInstall(ctx context.Context, rel Release, progress func(string)) error {
+func (c *Client) DownloadAndInstall(ctx context.Context, rel Release, resumeHost func() bool, progress func(string)) error {
 	exePath, err := os.Executable()
 	if err != nil || !hasInstallMarkers(exePath) {
 		return errors.New("in-app update installation is available only for installed Windows copies")
@@ -358,7 +360,7 @@ func (c *Client) DownloadAndInstall(ctx context.Context, rel Release, progress f
 	if progress != nil {
 		progress("Starting MicDrop " + rel.Version + " installer…")
 	}
-	cmd := exec.Command(installerPath)
+	cmd := exec.Command(installerPath, setupArguments(resumeHost != nil && resumeHost())...)
 	if err := cmd.Start(); err != nil {
 		return errors.New("could not start the downloaded MicDrop installer")
 	}
