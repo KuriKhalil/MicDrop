@@ -4,6 +4,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,6 +46,7 @@ type hostAudioPeer struct {
 	desktopCalls []bool
 	answeredAt   bool
 	deafenPreAns bool
+	failDesktop  bool
 }
 
 func (p *hostAudioPeer) Answer(sdp string) error {
@@ -58,6 +60,9 @@ func (p *hostAudioPeer) Answer(sdp string) error {
 func (p *hostAudioPeer) SetDesktopMuted(muted bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.failDesktop {
+		return errors.New("desktop playback failed")
+	}
 	p.desktopMuted = muted
 	p.status.DesktopMuted = muted
 	p.desktopCalls = append(p.desktopCalls, muted)
@@ -284,5 +289,20 @@ func TestHostAudioMuteAndDeafenAreIndependentAndPreservePhoneConsent(t *testing.
 	}
 	if body := getStatus(); strings.Contains(body, `"host_muted"`) || strings.Contains(body, `"host_deafened"`) {
 		t.Fatalf("expected host audio flags omitted when false: %s", body)
+	}
+
+	// Desktop playback that cannot change must not keep Mute from closing the
+	// phone's microphone. The error is still reported.
+	if mw = do("/microphone", offer.Session, `{"version":3,"muted":false}`); mw.Code != 200 || peer.status.MicrophoneMuted {
+		t.Fatalf("phone unmute = %d, microphone muted=%v", mw.Code, peer.status.MicrophoneMuted)
+	}
+	peer.mu.Lock()
+	peer.failDesktop = true
+	peer.mu.Unlock()
+	if err := h.SetHostAudioMute("p1", true, false); err == nil {
+		t.Fatal("the desktop playback error was not reported")
+	}
+	if !peer.status.MicrophoneMuted {
+		t.Fatal("Mute left the microphone open because desktop playback failed")
 	}
 }
