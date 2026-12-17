@@ -172,8 +172,101 @@ static int DuplexSession() {
   return 0;
 }
 
+static int DesktopMuteAndMultiPeerSession() {
+  char error[512]{}, offer[65537]{}, answer[65537]{}, status[4096]{}, s1[4096]{}, s2[4096]{}, p1[4096]{}, p2[4096]{};
+  mdr_peer* raw = nullptr;
+  // Invalid values and mic-only peers must reject mdr_desktop_mute.
+  if (mdr_create(3, "explicit-nonexistent-cable", &raw, error, sizeof(error))) return 1;
+  {
+    Peer mic_only(raw, mdr_destroy);
+    if (mdr_desktop_mute(mic_only.get(), 1, error, sizeof(error)) != 1) return 1;
+  }
+  if (mdr_create(7, "", &raw, error, sizeof(error))) return 1;
+  Peer host1(raw, mdr_destroy);
+  if (mdr_desktop_mute(host1.get(), 2, error, sizeof(error)) != 1 ||
+      mdr_desktop_mute(host1.get(), -1, error, sizeof(error)) != 1) return 1;
+  // Pre-answer deafen must apply before the first frame.
+  if (mdr_desktop_mute(host1.get(), 1, error, sizeof(error))) { std::puts(error); return 1; }
+  if (mdr_status(host1.get(), status, sizeof(status)) || !std::strstr(status, "\"desktop_muted\":true")) return 1;
+
+  if (mdr_create(4, "", &raw, error, sizeof(error))) return 1;
+  Peer phone1(raw, mdr_destroy);
+  if (mdr_create(7, "", &raw, error, sizeof(error))) return 1;
+  Peer host2(raw, mdr_destroy);
+  if (mdr_create(4, "", &raw, error, sizeof(error))) return 1;
+  Peer phone2(raw, mdr_destroy);
+
+  if (mdr_offer(host1.get(), offer, sizeof(offer), error, sizeof(error)) ||
+      mdr_test_duplex_accept(phone1.get(), offer, answer, sizeof(answer), error, sizeof(error)) ||
+      mdr_answer(host1.get(), answer, error, sizeof(error))) { std::puts(error); return 1; }
+  if (mdr_offer(host2.get(), offer, sizeof(offer), error, sizeof(error)) ||
+      mdr_test_duplex_accept(phone2.get(), offer, answer, sizeof(answer), error, sizeof(error)) ||
+      mdr_answer(host2.get(), answer, error, sizeof(error))) { std::puts(error); return 1; }
+
+  bool both_connected = false;
+  for (int i = 0; i < 100; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(host2.get(), s2, sizeof(s2)) ||
+        mdr_status(phone1.get(), p1, sizeof(p1)) || mdr_status(phone2.get(), p2, sizeof(p2))) return 1;
+    if (Number(s1, "packets_sent") > 25 && Number(s2, "packets_sent") > 25 &&
+        Number(s1, "return_packets_received") > 10 && Number(s2, "return_packets_received") > 10 &&
+        Number(p2, "decoded_distinct_stereo_frames") > 12000) {
+      both_connected = true;
+      break;
+    }
+  }
+  if (!both_connected || Number(p1, "decoded_distinct_stereo_frames") != 0 ||
+      !std::strstr(s1, "\"desktop_muted\":true") || !std::strstr(s2, "\"desktop_muted\":false")) {
+    std::puts(s1); std::puts(p1); std::puts(s2); std::puts(p2);
+    std::puts("Pre-answer deafen did not silence phone1 independently of phone2");
+    return 1;
+  }
+
+  // Undeafen phone1; stereo frames must arrive on phone1.
+  if (mdr_desktop_mute(host1.get(), 0, error, sizeof(error))) { std::puts(error); return 1; }
+  bool heard = false;
+  for (int i = 0; i < 50; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (mdr_status(phone1.get(), p1, sizeof(p1))) return 1;
+    if (Number(p1, "decoded_distinct_stereo_frames") > 12000) { heard = true; break; }
+  }
+  if (!heard) { std::puts("Undeafen did not restore desktop audio to phone1"); return 1; }
+
+  // Re-deafen phone1 while phone2 stays active; phone1 distinct stereo frames freeze while packets continue.
+  if (mdr_desktop_mute(host1.get(), 1, error, sizeof(error))) { std::puts(error); return 1; }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(phone1.get(), p1, sizeof(p1)) ||
+      mdr_status(phone2.get(), p2, sizeof(p2))) return 1;
+  const auto p1_pkts = Number(s1, "packets_sent");
+  const auto p1_stereo = Number(p1, "decoded_distinct_stereo_frames");
+  const auto p2_stereo = Number(p2, "decoded_distinct_stereo_frames");
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(phone1.get(), p1, sizeof(p1)) ||
+      mdr_status(phone2.get(), p2, sizeof(p2))) return 1;
+  if (Number(s1, "packets_sent") <= p1_pkts ||
+      Number(p1, "decoded_distinct_stereo_frames") != p1_stereo ||
+      Number(p2, "decoded_distinct_stereo_frames") <= p2_stereo) {
+    std::puts(s1); std::puts(p1); std::puts(p2);
+    std::puts("Live deafen did not freeze phone1 audio while keeping cadence and phone2 active");
+    return 1;
+  }
+
+  // Independent microphone mute across two simultaneous duplex peers.
+  if (mdr_microphone_mute(host1.get(), 0, error, sizeof(error))) { std::puts(error); return 1; }
+  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(host2.get(), s2, sizeof(s2))) return 1;
+  if (Number(s1, "bridge_nonzero_frames_provided") == 0 ||
+      Number(s2, "bridge_nonzero_frames_provided") != 0) {
+    std::puts(s1); std::puts(s2);
+    std::puts("Microphone mute was not independent across two simultaneous duplex peers");
+    return 1;
+  }
+  std::puts("Two simultaneous duplex peers verified independent pre-answer/live deafen and microphone mute");
+  return 0;
+}
+
 int main() {
-  if (mdr_abi_version() != 8) return 1;
+  if (mdr_abi_version() != 9) return 1;
   char error[512]{}, offer[65537]{}, answer[65537]{}, status[4096]{};
   mdr_peer* raw = nullptr;
   if (mdr_create_duplex(0, "", "", &raw, error, sizeof(error)) != 1 || raw != nullptr ||
@@ -222,5 +315,6 @@ int main() {
     if (ReturnSession()) return 1;
     if (DuplexSession()) return 1;
   }
+  if (DesktopMuteAndMultiPeerSession()) return 1;
   return 0;
 }

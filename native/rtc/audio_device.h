@@ -5,13 +5,14 @@
 #include "common_audio/resampler/include/push_resampler.h"
 #include "../platform/windows/capture.h"
 #include "../platform/windows/bridge.h"
+#include "audio_hub.h"
 #include "playout_buffer.h"
 #include "audio_mode.h"
-#include "stereo.h"
 #include <array>
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -19,7 +20,9 @@ namespace micdrop {
 // A native external-PCM device with no implicit input/output selection.
 // Windows capture drives 10 ms blocks into WebRTC's recording transport;
 // return audio is pulled by the explicitly selected render endpoint's clock.
-class AudioDevice : public webrtc::AudioDeviceModule {
+class AudioDevice : public webrtc::AudioDeviceModule,
+                    private CaptureClient,
+                    private BridgeClient {
  public:
   AudioDevice(int source, std::string endpoint, std::string return_endpoint = "");
   ~AudioDevice() override;
@@ -34,6 +37,8 @@ class AudioDevice : public webrtc::AudioDeviceModule {
   bool BridgeFailed() const { return bridge_failed_; }
   bool SetMicrophoneMuted(bool muted);
   bool MicrophoneMuted() const { return (return_gate_.load() & 1) == 0; }
+  void SetDesktopMuted(bool muted) { desktop_muted_.store(muted, std::memory_order_release); }
+  bool DesktopMuted() const { return desktop_muted_.load(std::memory_order_acquire); }
   uint64_t BridgeFrames() const { return bridge_frames_; }
   uint64_t BridgeNonzeroFrames() const { return bridge_nonzero_frames_; }
   uint32_t BridgeBufferFrames() const { return bridge_buffer_; }
@@ -106,37 +111,33 @@ class AudioDevice : public webrtc::AudioDeviceModule {
   void Produce();
   void Send(const int16_t* samples);
   void FailBridge(int32_t hresult, const char* operation);
-  static int Format(void* context, const mdw_report* format);
-  static int Packet(void* context, const float* samples, uint32_t frames, uint32_t flags);
-  static int Pull(void* context, float* stereo, uint32_t frames);
-  static uint64_t Gate(void* context);
-  static void Applied(void* context, uint64_t revision);
-  static void BridgeStatus(void* context, const mdw_bridge_report* report);
+  bool OnCaptureFormat(const char* device_id, uint32_t sample_rate, uint32_t channels) override;
+  void OnCaptureSamples(const int16_t* samples) override;
+  void OnCaptureFailed() override;
+  bool PullBridge(float* stereo, uint32_t frames, uint64_t gate) override;
+  void OnBridgeStatus(const mdw_bridge_report* report) override;
+  void OnBridgeApplied(uint64_t pulled_gate, uint64_t mixer_revision) override;
+  void OnBridgeError(int32_t hresult, const char* operation) override;
   const int source_;
   const std::string endpoint_;
   const std::string return_endpoint_;
   std::atomic<webrtc::AudioTransport*> transport_{nullptr};
   std::atomic<bool> initialized_{false}, authorized_{false}, recording_{false}, playing_{false}, failed_{false};
-  std::atomic<bool> bridge_failed_{false};
+  std::atomic<bool> bridge_failed_{false}, desktop_muted_{false};
   std::atomic<uint64_t> sent_frames_{0}, received_frames_{0}, stereo_frames_{0};
   std::atomic<uint32_t> source_rate_{0}, source_channels_{0};
   std::mutex producer_mutex_;
   std::thread producer_, playout_;
-  mdw_cancel* cancel_ = nullptr;
+  std::shared_ptr<CaptureHub> capture_hub_;
+  std::shared_ptr<BridgeMixer> bridge_mixer_;
   std::mutex playout_mutex_, return_wait_mutex_;
   mutable std::mutex return_error_mutex_;
   mdw_error return_error_{};
   std::condition_variable return_applied_;
-  mdw_cancel* return_cancel_ = nullptr;
   std::atomic<uint64_t> return_gate_{0}, applied_gate_{UINT64_MAX}, bridge_frames_{0};
   std::atomic<uint64_t> bridge_nonzero_frames_{0};
   std::atomic<uint32_t> bridge_buffer_{0}, bridge_mix_rate_{0}, bridge_mix_channels_{0};
   PlayoutBuffer playout_buffer_;
-  StereoMatrix matrix_;
-  std::unique_ptr<webrtc::PushResampler<int16_t>> resampler_;
-  std::array<int16_t, 7680> input_{}; // <= 384 kHz, stereo, 10 ms
-  std::array<int16_t, 960> output_{};
-  size_t filled_ = 0, input_frames_ = 0;
 };
 }  // namespace micdrop
 #endif

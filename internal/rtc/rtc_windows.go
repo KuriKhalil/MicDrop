@@ -17,7 +17,7 @@ type rtcDLL struct {
 	dll                                       *syscall.DLL
 	create, createDuplex                      *syscall.Proc
 	offer, answer, status, destroy            *syscall.Proc
-	microphoneMute                            *syscall.Proc
+	microphoneMute, desktopMute               *syscall.Proc
 	restartOffer                              *syscall.Proc
 	configureICE                              *syscall.Proc
 	trickleOffer, localICE, addICE, removeICE *syscall.Proc
@@ -55,6 +55,7 @@ var loadRTCDLL = sync.OnceValues(func() (*rtcDLL, error) {
 		"mdr_status":                   &lib.status,
 		"mdr_destroy":                  &lib.destroy,
 		"mdr_microphone_mute":          &lib.microphoneMute,
+		"mdr_desktop_mute":             &lib.desktopMute,
 		"mdr_restart_offer":            &lib.restartOffer,
 		"mdr_configure_ice":            &lib.configureICE,
 		"mdr_trickle_offer":            &lib.trickleOffer,
@@ -69,7 +70,7 @@ var loadRTCDLL = sync.OnceValues(func() (*rtcDLL, error) {
 		}
 	}
 	version, _, _ := abi.Call()
-	if version != 8 {
+	if version != 9 {
 		dll.Release()
 		return nil, errors.New("incompatible WebRTC ABI")
 	}
@@ -84,6 +85,7 @@ type nativePeer struct {
 	iceProvider           ICEProvider
 	localSignaling        bool
 	microphone            bool
+	desktop               bool
 }
 
 func Open(endpoint string, probe bool, options ...Options) (Peer, error) {
@@ -121,7 +123,12 @@ func open(endpoint string, source int, microphoneEndpoint string, options ...Opt
 	if err != nil {
 		return nil, err
 	}
-	p := &nativePeer{lib: lib, microphone: source == 3 || source == 5 || source == 6, continuous: continuous == 1}
+	p := &nativePeer{
+		lib:        lib,
+		microphone: source == 3 || source == 5 || source == 6,
+		desktop:    source < 2 || source >= 5,
+		continuous: continuous == 1,
+	}
 	id, err := syscall.BytePtrFromString(endpoint)
 	if err != nil {
 		return nil, err
@@ -158,6 +165,24 @@ func (p *nativePeer) SetMicrophoneMuted(muted bool) error {
 	}
 	message := make([]byte, 512)
 	result, _, _ := p.lib.microphoneMute.Call(p.handle, value, uintptr(unsafe.Pointer(&message[0])), uintptr(len(message)))
+	if result != 0 {
+		return nativeError(message)
+	}
+	return nil
+}
+
+func (p *nativePeer) SetDesktopMuted(muted bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.handle == 0 || !p.desktop {
+		return errors.New("desktop audio session unavailable")
+	}
+	value := uintptr(0)
+	if muted {
+		value = 1
+	}
+	message := make([]byte, 512)
+	result, _, _ := p.lib.desktopMute.Call(p.handle, value, uintptr(unsafe.Pointer(&message[0])), uintptr(len(message)))
 	if result != 0 {
 		return nativeError(message)
 	}

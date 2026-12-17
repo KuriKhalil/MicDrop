@@ -51,6 +51,10 @@ MDR_API int mdr_answer(mdr_peer* peer, const char* sdp, char* error, size_t erro
 // Only microphone/duplex sources after a valid answer. Waits <=5s for queue reset/applied
 // state, fails on endpoint loss. No default output fallback.
 MDR_API int mdr_microphone_mute(mdr_peer* peer, int muted, char* error, size_t error_size);
+// Only desktop-sending sources (playback or duplex). May be called before or after
+// mdr_answer so persisted deafen takes effect before the first frame. Substitutes
+// 10 ms silence frames without altering RTP cadence or SDP.
+MDR_API int mdr_desktop_mute(mdr_peer* peer, int muted, char* error, size_t error_size);
 // Test receiver: accept an offer and produce the complete answer, without devices.
 MDR_API int mdr_test_accept(mdr_peer* peer, const char* offer, char* answer, size_t capacity, char* error, size_t error_size);
 MDR_API int mdr_test_send_accept(mdr_peer* peer, const char* offer, char* answer, size_t capacity, char* error, size_t error_size);
