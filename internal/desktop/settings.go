@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,18 +16,93 @@ import (
 	"unicode/utf8"
 )
 
+// DeviceAudioState stores independent server-side mute/deafen flags for one paired phone.
+type DeviceAudioState struct {
+	Muted    bool `json:"muted,omitempty"`
+	Deafened bool `json:"deafened,omitempty"`
+}
+
+const maxSavedDeviceAudio = 64
+
 type Settings struct {
-	Version          int    `json:"version"`
-	Interface        string `json:"interface"`
-	AddressHint      string `json:"address_hint"`
-	Port             int    `json:"port"`
-	CaptureDevice    string `json:"capture_device"`
-	MicrophoneDevice string `json:"microphone_device"`
-	Remote           bool   `json:"remote"`
-	Notifications    bool   `json:"notifications"`
-	SaveLogs         bool   `json:"save_logs"`
-	LogRetention     int    `json:"log_retention"`
-	CheckUpdates     bool   `json:"check_updates"`
+	Version          int                         `json:"version"`
+	Interface        string                      `json:"interface"`
+	AddressHint      string                      `json:"address_hint"`
+	Port             int                         `json:"port"`
+	CaptureDevice    string                      `json:"capture_device"`
+	MicrophoneDevice string                      `json:"microphone_device"`
+	Remote           bool                        `json:"remote"`
+	Notifications    bool                        `json:"notifications"`
+	SaveLogs         bool                        `json:"save_logs"`
+	LogRetention     int                         `json:"log_retention"`
+	CheckUpdates     bool                        `json:"check_updates"`
+	DeviceAudio      map[string]DeviceAudioState `json:"device_audio,omitempty"`
+}
+
+func isValidDeviceKey(key string) bool {
+	if len(key) != 64 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeDeviceAudio(src map[string]DeviceAudioState) map[string]DeviceAudioState {
+	var out map[string]DeviceAudioState
+	for key, state := range src {
+		if !state.Muted && !state.Deafened {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]DeviceAudioState, len(src))
+		}
+		out[key] = state
+	}
+	return out
+}
+
+// Clone returns a copy whose DeviceAudio map is independent of the receiver.
+func (s Settings) Clone() Settings {
+	s.DeviceAudio = normalizeDeviceAudio(s.DeviceAudio)
+	return s
+}
+
+// Equal reports whether two Settings hold the same persisted configuration,
+// treating nil, empty, and all-false DeviceAudio maps as equivalent.
+func (s Settings) Equal(other Settings) bool {
+	return s.Version == other.Version &&
+		s.Interface == other.Interface &&
+		s.AddressHint == other.AddressHint &&
+		s.Port == other.Port &&
+		s.CaptureDevice == other.CaptureDevice &&
+		s.MicrophoneDevice == other.MicrophoneDevice &&
+		s.Remote == other.Remote &&
+		s.Notifications == other.Notifications &&
+		s.SaveLogs == other.SaveLogs &&
+		s.LogRetention == other.LogRetention &&
+		s.CheckUpdates == other.CheckUpdates &&
+		maps.Equal(normalizeDeviceAudio(s.DeviceAudio), normalizeDeviceAudio(other.DeviceAudio))
+}
+
+// SetDeviceAudio updates one paired phone's persisted mute/deafen state,
+// omitting entries when both flags are false.
+func (s *Settings) SetDeviceAudio(key string, state DeviceAudioState) {
+	if !state.Muted && !state.Deafened {
+		delete(s.DeviceAudio, key)
+		if len(s.DeviceAudio) == 0 {
+			s.DeviceAudio = nil
+		}
+		return
+	}
+	if s.DeviceAudio == nil {
+		s.DeviceAudio = make(map[string]DeviceAudioState)
+	}
+	s.DeviceAudio[key] = state
 }
 
 func Defaults() Settings {
@@ -69,6 +145,14 @@ func (s Settings) Validate() error {
 			return errors.New("select a private IPv4 network address")
 		}
 	}
+	if len(s.DeviceAudio) > maxSavedDeviceAudio {
+		return errors.New("too many saved device audio entries")
+	}
+	for key := range s.DeviceAudio {
+		if !isValidDeviceKey(key) {
+			return errors.New("invalid saved device audio key")
+		}
+	}
 	return nil
 }
 
@@ -95,10 +179,14 @@ func LoadSettings(directory string) (Settings, error) {
 	if decoder.Decode(new(any)) != io.EOF {
 		return Settings{}, errors.New("invalid trailing desktop settings")
 	}
-	return s, s.Validate()
+	if err := s.Validate(); err != nil {
+		return Settings{}, err
+	}
+	return s.Clone(), nil
 }
 
 func SaveSettings(directory string, s Settings) error {
+	s = s.Clone()
 	if err := s.Validate(); err != nil {
 		return err
 	}
@@ -216,6 +304,14 @@ func ValidateDevices(s Settings, devices []AudioDevice) error {
 	}
 	if s.MicrophoneDevice != "" && capture == s.MicrophoneDevice {
 		return errors.New("desktop capture and microphone return must use different endpoints to avoid a feedback loop")
+	}
+	if len(s.DeviceAudio) > maxSavedDeviceAudio {
+		return errors.New("too many saved device audio entries")
+	}
+	for key := range s.DeviceAudio {
+		if !isValidDeviceKey(key) {
+			return errors.New("invalid saved device audio key")
+		}
 	}
 	return nil
 }

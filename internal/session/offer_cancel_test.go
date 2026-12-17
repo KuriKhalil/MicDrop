@@ -34,7 +34,10 @@ func attemptCall(h *Host, client, path, nonce, body string) *httptest.ResponseRe
 func activeAttempt(h *Host) *managedSession {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.active
+	for _, current := range h.active {
+		return current
+	}
+	return nil
 }
 
 func TestOfferCancellationBeforeOfferIsScopedAndAllowsFreshConnect(t *testing.T) {

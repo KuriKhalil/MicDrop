@@ -28,7 +28,7 @@ func duplexClaim(t *testing.T, h *Host) (string, *managedSession) {
 		t.Fatalf("duplex offer: %d %s", w.Code, w.Body.String())
 	}
 	h.mu.Lock()
-	current := h.active
+	current := h.active["phone"]
 	h.mu.Unlock()
 	return reply.Session, current
 }

@@ -50,6 +50,10 @@ type Server struct {
 	endReason                    string
 	microphone                   bool
 	duplex                       bool
+	phoneMuted                   bool
+	hostMuted                    bool
+	hostDeafened                 bool
+	appliedMicMuted              bool
 	connectionDiagnostics        bool
 	recovery                     iceRecovery
 	timeouts                     connectionTimeouts
@@ -68,7 +72,7 @@ func WithDiagnostics(recorder *diagnostics.Log) Option {
 }
 
 func New(peer rtc.Peer, invitation string, now time.Time, options ...Option) *Server {
-	s := &Server{peer: peer, invitation: invitation, expires: now.Add(5 * time.Minute), limits: newRequestLimits(), version: 1, now: time.Now}
+	s := &Server{peer: peer, invitation: invitation, expires: now.Add(5 * time.Minute), limits: newRequestLimits(), version: 1, now: time.Now, phoneMuted: true, appliedMicMuted: true}
 	for _, option := range options {
 		option(s)
 	}
@@ -230,11 +234,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Connectivity recovery keeps the cable muted", 409)
 			return
 		}
-		if err := s.peer.(rtc.MicrophonePeer).SetMicrophoneMuted(*request.Muted); err != nil {
+		effectiveMuted := *request.Muted || s.hostMuted
+		if err := s.peer.(rtc.MicrophonePeer).SetMicrophoneMuted(effectiveMuted); err != nil {
 			s.stop("microphone_bridge_failed")
 			http.Error(w, "Windows microphone bridge unavailable", 500)
 			return
 		}
+		s.phoneMuted = *request.Muted
+		s.appliedMicMuted = effectiveMuted
+		// Acknowledge the phone's requested mute state (Android strictly asserts
+		// acknowledgment.muted == requested) while keeping hostMuted enforced.
 		// Control does not replace the heartbeat or revive a stalled session.
 		respond(w, map[string]bool{"ok": true, "muted": *request.Muted})
 	case r.URL.Path == "/answer" && r.Method == http.MethodPost:
@@ -480,6 +489,54 @@ func (s *Server) EndReason() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.endReason
+}
+
+func (s *Server) hasSession(auth string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.claimed && !s.stopped && equalToken(auth, s.session)
+}
+
+func (s *Server) applyInitialDesktopMute() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || !s.hostDeafened || (s.microphone && !s.duplex) {
+		return nil
+	}
+	if dp, ok := s.peer.(rtc.DesktopPeer); ok {
+		return dp.SetDesktopMuted(true)
+	}
+	return nil
+}
+
+func (s *Server) setHostAudioMute(muted, deafened bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hostMuted = muted
+	s.hostDeafened = deafened
+	if s.stopped {
+		return nil
+	}
+	if !s.microphone || s.duplex {
+		if dp, ok := s.peer.(rtc.DesktopPeer); ok {
+			if err := dp.SetDesktopMuted(deafened); err != nil {
+				return err
+			}
+		}
+	}
+	if s.microphone && s.answered {
+		effective := s.phoneMuted || s.hostMuted
+		if effective != s.appliedMicMuted {
+			if mp, ok := s.peer.(rtc.MicrophonePeer); ok {
+				if err := mp.SetMicrophoneMuted(effective); err != nil {
+					s.stop("microphone_bridge_failed")
+					return err
+				}
+				s.appliedMicMuted = effective
+			}
+		}
+	}
+	return nil
 }
 func respond(w http.ResponseWriter, value any) {
 	// Large trickle/status replies exceed net/http's automatic length buffer.

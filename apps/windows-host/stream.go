@@ -324,6 +324,11 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 			return 1
 		}
 	}
+	if ui != nil {
+		for key, audio := range ui.DeviceAudio {
+			_ = control.SetHostAudioMute(key, audio.Muted, audio.Deafened)
+		}
+	}
 	server := streamServer(control, config, !*remote)
 	servers := []*http.Server{server}
 	done := make(chan error, 2)
@@ -426,19 +431,28 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintln(stderr, "Control listener stopped")
 			return 1
 		case <-ticker.C:
-			sessionID := desktopSession.Load()
-			status, checkErr := control.Check()
-			if status != nil {
-				ui.emit(desktop.Event{Kind: "session_status", Session: sessionID, State: status.State})
+			statuses, checkErr := control.CheckAll()
+			if len(statuses) > 0 {
+				var phones map[uint64]session.PhoneStatus
 				if ui != nil {
-					if phone := control.PhoneStatus(); phone != nil && phone.Session == sessionID {
-						row := desktopPhoneState(phone, status)
-						ui.emit(desktop.Event{Kind: "phone_state", Session: sessionID, Connection: &row})
+					if list := control.PhoneStatuses(); len(list) > 0 {
+						phones = make(map[uint64]session.PhoneStatus, len(list))
+						for _, phone := range list {
+							phones[phone.Session] = phone
+						}
 					}
 				}
-			}
-			if status != nil && !*paired {
-				_ = writeJSON(stdout, status)
+				for _, entry := range statuses {
+					status := entry.Status
+					ui.emit(desktop.Event{Kind: "session_status", Session: entry.Session, PhoneKey: entry.Client, State: status.State})
+					if phone, ok := phones[entry.Session]; ok {
+						row := desktopPhoneState(&phone, &status)
+						ui.emit(desktop.Event{Kind: "phone_state", Session: entry.Session, PhoneKey: entry.Client, Connection: &row})
+					}
+					if !*paired {
+						_ = writeJSON(stdout, &status)
+					}
+				}
 			}
 			if checkErr != nil {
 				reason = "connection_link_expired"

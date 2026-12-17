@@ -76,7 +76,7 @@ func microphoneClaim(t *testing.T, h *Host) (string, *managedSession) {
 		t.Fatalf("offer: %d %s", w.Code, w.Body.String())
 	}
 	h.mu.Lock()
-	current := h.active
+	current := h.active["phone"]
 	h.mu.Unlock()
 	return result.Session, current
 }

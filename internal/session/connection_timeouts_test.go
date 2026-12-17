@@ -78,7 +78,7 @@ func TestConnectionTimeoutsValidatedBeforeHostAllocatesResources(t *testing.T) {
 	if w := timedOffer(h, "", 300000, 120000); w.Code != 200 || calls != 1 {
 		t.Fatal("bounded settings rejected")
 	}
-	if h.active.server.recoveryLimit() != 300*time.Second || h.active.server.setupLimit() != 120*time.Second {
+	if s := activeAttempt(h).server; s.recoveryLimit() != 300*time.Second || s.setupLimit() != 120*time.Second {
 		t.Fatal("host discarded headers")
 	}
 }

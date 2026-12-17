@@ -207,7 +207,7 @@ func Listen(ctx context.Context, c RemoteConfig, client *http.Client) (net.Liste
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	return &remoteListener{ctx: ctx, cancel: cancel, config: c, client: client, slots: make(chan struct{}, 4), minPollWait: 5 * time.Second}, nil
+	return &remoteListener{ctx: ctx, cancel: cancel, config: c, client: client, slots: make(chan struct{}, MaxConnectionsPerRole), minPollWait: 5 * time.Second}, nil
 }
 
 type remoteListener struct {

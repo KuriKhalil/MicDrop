@@ -774,7 +774,7 @@ func (u *desktopWindow) selectPage(page int) {
 }
 func (u *desktopWindow) show() { showWindow.Call(u.hwnd, 9); setForeground.Call(u.hwnd) }
 func (u *desktopWindow) preferences() (Settings, error) {
-	s := u.settings
+	s := u.settings.Clone()
 	selection := int(int32(send(u.controls[idNetwork].handle, 0x147, 0, 0)))
 	if selection >= 0 && selection < len(u.networks) {
 		s.Interface = u.networks[selection].Interface
@@ -1110,7 +1110,7 @@ func (u *desktopWindow) stopForUpdate(phase string) {
 	u.updateErr = nil // An earlier install's failure is out of date now.
 	if phase == "ready" || phase == "starting" {
 		shown, err := u.preferences()
-		u.resumeHost.Store(&stoppedHost{u.settings, shown, err == nil})
+		u.resumeHost.Store(&stoppedHost{u.settings.Clone(), shown.Clone(), err == nil})
 		u.controller.Stop()
 	}
 }
@@ -1148,7 +1148,7 @@ func (u *desktopWindow) failedUpdate() error {
 			return nil
 		}
 		u.resumeHost.Store(nil)
-		if shown, err := u.preferences(); shown == host.shown && (err == nil) == host.valid {
+		if shown, err := u.preferences(); shown.Equal(host.shown) && (err == nil) == host.valid {
 			_ = u.controller.Start(host.settings)
 		}
 	}
@@ -1322,7 +1322,7 @@ func (u *desktopWindow) action(id int) {
 			return
 		}
 		if snap.CanInstall {
-			if state.Session != 0 {
+			if state.HasActiveSession() {
 				u.showErr(errors.New("disconnect or stop the active phone session before installing an update"))
 				return
 			}
@@ -1333,7 +1333,7 @@ func (u *desktopWindow) action(id int) {
 				return
 			}
 			state = u.controller.Snapshot()
-			if state.Session != 0 {
+			if state.HasActiveSession() {
 				u.showErr(errors.New("disconnect or stop the active phone session before installing an update"))
 				return
 			}

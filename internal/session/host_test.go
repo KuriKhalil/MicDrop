@@ -66,7 +66,7 @@ func hostClaim(t *testing.T, h *Host) (string, *managedSession) {
 		t.Fatalf("offer failed: %d %s", w.Code, w.Body.String())
 	}
 	h.mu.Lock()
-	current := h.active
+	current := h.active[""]
 	h.mu.Unlock()
 	return response.Session, current
 }
@@ -215,7 +215,7 @@ func TestHostReleasesFailuresAndAcceptsNextSession(t *testing.T) {
 			factory := h.factory
 			h.factory = func(at time.Time, _ OfferOptions) (Resources, error) {
 				h.mu.Lock()
-				failed = h.active
+				failed = h.active[""]
 				h.mu.Unlock()
 				return factory(at, OfferOptions{})
 			}
@@ -423,11 +423,10 @@ func TestPairedHostIsolatesUnauthenticatedAndContendingRequestBudgets(t *testing
 		t.Fatal("paired answer failed")
 	}
 
-	// Exhaust the unauthenticated/contending bucket with revoked peers, /pair, and a second paired phone.
-	for i := 0; i < 60; i++ {
+	// Exhaust the unauthenticated bucket with revoked peers and /pair.
+	for i := 0; i < 65; i++ {
 		_ = call("GET", "/status", "revoked-phone", "", "")
 		_ = call("POST", "/pair", "", "", `{}`)
-		_ = call("POST", "/offer", "phone-b", "", `{"version":3}`)
 	}
 	if call("GET", "/status", "revoked-phone", "", "").Code != 429 {
 		t.Fatal("unauthenticated flood was not rate limited")
@@ -435,8 +434,13 @@ func TestPairedHostIsolatesUnauthenticatedAndContendingRequestBudgets(t *testing
 	if call("POST", "/pair", "", "", `{}`).Code != 429 {
 		t.Fatal("pairing flood was not rate limited")
 	}
+
+	// A second paired phone gets its own budget: exhausting it cannot starve phone-a.
+	for i := 0; i < 121; i++ {
+		_ = call("POST", "/offer", "phone-b", "", `{"version":3}`)
+	}
 	if call("POST", "/offer", "phone-b", "", `{"version":3}`).Code != 429 {
-		t.Fatal("contending device flood was not rate limited")
+		t.Fatal("second paired device flood was not rate limited")
 	}
 
 	// Active paired device retains its full heartbeat and stop budget.

@@ -88,6 +88,8 @@ func (s *Server) recoverOffer(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Cable mute failed", 500)
 			return
 		}
+		s.phoneMuted = true
+		s.appliedMicMuted = true
 	}
 	selectSignalingRoute(s.peer, r)
 	offer, err := s.peer.(rtc.RestartPeer).RestartOffer()

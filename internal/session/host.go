@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,25 @@ import (
 	"github.com/maskarauder/MicDrop/internal/diagnostics"
 	"github.com/maskarauder/MicDrop/internal/rtc"
 )
+
+// MaxConcurrentSessions caps simultaneous paired v3 streams on one host.
+// Legacy v2 listeners (without mTLS client identity) remain single-session.
+const MaxConcurrentSessions = 4
+
+// HostAudioState stores independent, server-side mute/deafen flags for one
+// paired phone. Muted blocks that phone's microphone from entering the host's
+// virtual cable; Deafened sends silence instead of desktop audio to that phone.
+type HostAudioState struct {
+	Muted    bool
+	Deafened bool
+}
+
+// SessionStatus pairs one active session's identity with its latest rtc.Status.
+type SessionStatus struct {
+	Client  string
+	Session uint64
+	Status  rtc.Status
+}
 
 // Resources belong to one accepted offer, even when native setup fails. The
 // factory opens its log before its peer. End runs after both have been closed.
@@ -45,12 +65,15 @@ type managedSession struct {
 	done      chan struct{}
 }
 
-// Host accepts sequential streams using a v2 credential. An active stream has
-// its own Server, report sequence, peer, log and fresh random session credential.
+// Host accepts concurrent paired v3 streams (one per phone, up to
+// MaxConcurrentSessions) or sequential legacy v2 streams. Each active stream
+// has its own Server, report sequence, peer, log and fresh random session token.
 type Host struct {
 	authority         PairedAuthority
 	mu                sync.Mutex
-	active            *managedSession
+	active            map[string]*managedSession
+	hostAudio         map[string]HostAudioState
+	clientLimits      map[string]*requestLimits
 	closed            string
 	invitation        string
 	expires           time.Time
@@ -80,8 +103,31 @@ func NewPairedHost(authority PairedAuthority, factory Factory) (*Host, error) {
 }
 
 func NewHost(invitation string, expires time.Time, factory Factory) *Host {
-	return &Host{invitation: invitation, expires: expires, factory: factory,
-		limits: newRequestLimits(), unauthLimits: newRequestLimits(), now: time.Now}
+	return &Host{
+		active:       make(map[string]*managedSession),
+		hostAudio:    make(map[string]HostAudioState),
+		clientLimits: make(map[string]*requestLimits),
+		invitation:   invitation,
+		expires:      expires,
+		factory:      factory,
+		limits:       newRequestLimits(),
+		unauthLimits: newRequestLimits(),
+		now:          time.Now,
+	}
+}
+
+func (h *Host) limitsFor(client string) *requestLimits {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.clientLimits == nil {
+		h.clientLimits = make(map[string]*requestLimits)
+	}
+	if l, ok := h.clientLimits[client]; ok {
+		return l
+	}
+	l := newRequestLimits()
+	h.clientLimits[client] = l
+	return l
 }
 
 // Configure before serving. Return streaming is available only to paired v3
@@ -116,12 +162,7 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Device is not paired or was revoked", 403)
 			return
 		}
-		h.mu.Lock()
-		contending := h.active != nil && h.active.client != client
-		h.mu.Unlock()
-		if contending {
-			limits = h.unauthLimits
-		}
+		limits = h.limitsFor(client)
 	}
 	if !limits.acquire(w, now) {
 		return
@@ -140,18 +181,38 @@ func (h *Host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	current, closed := h.active, h.closed != ""
+	closed := h.closed != ""
+	current := h.active[client]
 	var s *Server
 	if current != nil {
 		s = current.server
 	}
+	var others []*Server
+	if !closed && s == nil && h.authority != nil {
+		if auth := r.Header.Get("Authorization"); len(auth) == 50 {
+			for _, candidate := range h.active {
+				if candidate != nil && candidate.client != client && candidate.server != nil {
+					others = append(others, candidate.server)
+				}
+			}
+		}
+	}
 	h.mu.Unlock()
-	if closed || s == nil {
+	if closed {
 		http.Error(w, "No active session", 410)
 		return
 	}
-	if h.authority != nil && current.client != client {
-		http.Error(w, "Session belongs to another device", 403)
+	if s == nil {
+		if len(others) > 0 {
+			auth := r.Header.Get("Authorization")
+			for _, candidate := range others {
+				if candidate.hasSession(auth) {
+					http.Error(w, "Session belongs to another device", 403)
+					return
+				}
+			}
+		}
+		http.Error(w, "No active session", 410)
 		return
 	}
 	s.serve(w, r)
@@ -219,19 +280,24 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 		http.Error(w, "Connection attempt cancelled", 410)
 		return
 	}
-	if h.active != nil {
+	maxSessions := 1
+	if h.authority != nil {
+		maxSessions = MaxConcurrentSessions
+	}
+	if _, exists := h.active[client]; exists || len(h.active) >= maxSessions {
 		h.mu.Unlock()
 		http.Error(w, "A session is active or finishing; retry after it stops", 423)
 		return
 	}
 	current := &managedSession{client: client, attempt: attempt, done: make(chan struct{})}
-	h.active = current // reserve before disk/native work, without holding the host mutex
+	h.active[client] = current // reserve before disk/native work, without holding the host mutex
 	h.mu.Unlock()
 	resources, err := factory(h.now(), OfferOptions{ContinuousICE: version == 3 && r.Header.Get("X-MicDrop-Trickle-ICE") == "1" && r.Header.Get(rtc.ContinuousHeader) == "1", ClientKey: client, Resuming: resume, ResumeReason: reason})
 	h.mu.Lock()
 	current.resources = resources
 	closed := h.closed
 	cancelled := current.cancelled
+	audio := h.hostAudio[client]
 	if err == nil && resources.Peer != nil {
 		current.server = New(resources.Peer, h.invitation, h.now(), WithDiagnostics(resources.Log))
 		current.server.version = version
@@ -239,6 +305,8 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 		current.server.now = h.now
 		current.server.microphone = request.MicrophoneReturn == 1
 		current.server.duplex = request.Duplex == 1
+		current.server.hostMuted = audio.Muted
+		current.server.hostDeafened = audio.Deafened
 	}
 	s := current.server
 	h.mu.Unlock()
@@ -260,6 +328,12 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 	if h.authority != nil && !h.authority.Allowed(client) {
 		h.finish(current, "device_revoked")
 		http.Error(w, "Device authorization ended", 403)
+		return
+	}
+	// Apply persisted deafen before /offer and /answer so zero frames leak.
+	if err := s.applyInitialDesktopMute(); err != nil {
+		h.finish(current, "session_initialization_failed")
+		http.Error(w, "Session unavailable", 500)
 		return
 	}
 	// The request was bounded, parsed and authenticated before allocating any
@@ -300,8 +374,8 @@ func (h *Host) finish(current *managedSession, reason string) {
 				current.resources.End(reason, err, finalStatus)
 			}
 			h.mu.Lock()
-			if h.active == current {
-				h.active = nil
+			if h.active[current.client] == current {
+				delete(h.active, current.client)
 			}
 			close(current.done)
 			h.mu.Unlock()
@@ -309,46 +383,122 @@ func (h *Host) finish(current *managedSession, reason string) {
 	})
 }
 
-// Check runs on the host watchdog. Session failure releases that session; only
-// credential expiry ends the listener. A nil status means the host is idle/setup.
+// SetHostAudioMute stores independent server-side mute/deafen state for client
+// (applied to future connections too) and immediately enforces it on any active
+// session belonging to client. It never overrides phone-side mic consent.
+func (h *Host) SetHostAudioMute(client string, muted, deafened bool) error {
+	if client == "" {
+		return nil
+	}
+	h.mu.Lock()
+	if h.hostAudio == nil {
+		h.hostAudio = make(map[string]HostAudioState)
+	}
+	if !muted && !deafened {
+		delete(h.hostAudio, client)
+	} else {
+		h.hostAudio[client] = HostAudioState{Muted: muted, Deafened: deafened}
+	}
+	current := h.active[client]
+	var s *Server
+	if current != nil && h.closed == "" {
+		s = current.server
+	}
+	h.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	if err := s.setHostAudioMute(muted, deafened); err != nil {
+		if reason := s.EndReason(); reason != "" {
+			h.finish(current, reason)
+		}
+		return err
+	}
+	return nil
+}
+
+// HostAudioMute returns the stored server-side mute/deafen state for client.
+func (h *Host) HostAudioMute(client string) HostAudioState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hostAudio[client]
+}
+
+func (h *Host) snapshotReadyLocked() []*managedSession {
+	if len(h.active) == 0 {
+		return nil
+	}
+	list := make([]*managedSession, 0, len(h.active))
+	for _, current := range h.active {
+		if current != nil && current.server != nil {
+			list = append(list, current)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].client != list[j].client {
+			return list[i].client < list[j].client
+		}
+		return list[i].resources.ID < list[j].resources.ID
+	})
+	return list
+}
+
+// Check runs on the host watchdog and returns the first active session's status
+// for single-session callers. Use CheckAll to inspect every active session.
 func (h *Host) Check() (*rtc.Status, error) {
+	statuses, err := h.CheckAll()
+	if err != nil {
+		return nil, err
+	}
+	if len(statuses) == 0 {
+		return nil, nil
+	}
+	status := statuses[0].Status
+	return &status, nil
+}
+
+// CheckAll runs on the host watchdog across every active session. Failure
+// releases only the failing session; only credential expiry ends the listener.
+func (h *Host) CheckAll() ([]SessionStatus, error) {
 	if !h.now().Before(h.expires) {
 		h.Close("connection_link_expired")
 		return nil, errors.New("connection link expired; restart the host for a new link")
 	}
 	h.mu.Lock()
-	current := h.active
-	var s *Server
-	if current != nil {
-		s = current.server
-	}
+	sessions := h.snapshotReadyLocked()
 	h.mu.Unlock()
-	if s == nil {
-		return nil, nil
+	var results []SessionStatus
+	for _, current := range sessions {
+		if h.authority != nil && !h.authority.Allowed(current.client) {
+			h.finish(current, "device_revoked")
+			continue
+		}
+		status, err := current.server.Check()
+		if status != nil {
+			current.resources.Log.Host(*status)
+		}
+		if state := current.resources.Log.State(); (state == "full" || state == "unavailable") && current.resources.LogWarning != nil {
+			current.warn.Do(current.resources.LogWarning)
+		}
+		if err != nil {
+			h.finish(current, current.server.EndReason())
+		}
+		if status != nil {
+			results = append(results, SessionStatus{Client: current.client, Session: current.resources.ID, Status: *status})
+		}
 	}
-	if h.authority != nil && !h.authority.Allowed(current.client) {
-		h.finish(current, "device_revoked")
-		return nil, nil
-	}
-	status, err := s.Check()
-	if status != nil {
-		current.resources.Log.Host(*status)
-	}
-	if state := current.resources.Log.State(); (state == "full" || state == "unavailable") && current.resources.LogWarning != nil {
-		current.warn.Do(current.resources.LogWarning)
-	}
-	if err != nil {
-		h.finish(current, s.EndReason())
-	}
-	return status, nil
+	return results, nil
 }
 
-// Revocation also interrupts an active stream. A factory still in progress
-// rechecks authorization before returning an offer; Check is a second guard.
+// Revocation also interrupts an active stream and clears stored host audio state
+// and per-client request budgets. A factory still in progress rechecks
+// authorization before returning an offer; CheckAll is a second guard.
 func (h *Host) Revoke(client string) {
 	h.mu.Lock()
-	current := h.active
-	ready := current != nil && current.client == client && current.server != nil
+	delete(h.clientLimits, client)
+	delete(h.hostAudio, client)
+	current := h.active[client]
+	ready := current != nil && current.server != nil
 	h.mu.Unlock()
 	if ready {
 		h.finish(current, "device_revoked")
@@ -360,14 +510,23 @@ func (h *Host) Close(reason string) {
 	if h.closed == "" {
 		h.closed = reason
 	}
-	current := h.active
-	ready := current != nil && current.server != nil
-	h.mu.Unlock()
-	if current != nil {
-		if ready {
-			h.finish(current, reason)
+	pending := make([]*managedSession, 0, len(h.active))
+	var ready []*managedSession
+	for _, current := range h.active {
+		if current == nil {
+			continue
 		}
-		// An in-progress factory observes closed and performs cleanup itself.
+		pending = append(pending, current)
+		if current.server != nil {
+			ready = append(ready, current)
+		}
+	}
+	h.mu.Unlock()
+	for _, current := range ready {
+		h.finish(current, reason)
+	}
+	// An in-progress factory observes closed and performs cleanup itself.
+	for _, current := range pending {
 		<-current.done
 	}
 }
