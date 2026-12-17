@@ -48,6 +48,59 @@ func TestPersistentConnectionsFollowIdentityAndPreservePausedRow(t *testing.T) {
 	}
 }
 
+func TestRemovedPhoneDoesNotReturnWhileItsSessionEnds(t *testing.T) {
+	for _, phonesFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "list first", false: "end first"}[phonesFirst], func(t *testing.T) {
+			c, emit, _ := testController(t, nil)
+			emit(Event{Kind: "phones", Phones: []Phone{{Name: "Alpha", Key: "alpha"}, {Name: "Beta", Key: "beta"}}})
+			for i, key := range []string{"alpha", "beta"} {
+				emit(Event{Kind: "session_begin", Session: uint64(i + 1), PhoneKey: key})
+				emit(Event{Kind: "session_status", Session: uint64(i + 1), State: "connected"})
+			}
+			// Removing Alpha updates the list at once. Its session ends once its
+			// media has closed, and can report once more before that.
+			list := Event{Kind: "phones", Phones: []Phone{{Name: "Beta", Key: "beta"}}}
+			end := Event{Kind: "session_end", Session: 1, Message: "device_revoked"}
+			if phonesFirst {
+				row := DeviceConnection{Key: "alpha", UpdatedAt: time.Now()}
+				emit(list)
+				emit(Event{Kind: "session_status", Session: 1, State: "connected"})
+				emit(Event{Kind: "phone_state", Session: 1, Connection: &row})
+				emit(Event{Kind: "phone_settings_error", Session: 1, PhoneKey: "alpha", Message: "late"})
+				emit(end)
+			} else {
+				emit(end)
+				emit(list)
+			}
+			snapshot := c.Snapshot()
+			if len(snapshot.Connections) != 1 || snapshot.Connections[0].Key != "beta" || snapshot.Connections[0].State != "connected" {
+				t.Fatalf("rows %+v, want Beta alone", snapshot.Connections)
+			}
+			if snapshot.Status != "Phone connected" || snapshot.PhoneKey != "beta" {
+				t.Fatalf("status %q for %q, want Beta connected", snapshot.Status, snapshot.PhoneKey)
+			}
+			if err := c.Command(Command{Action: "device_audio", Value: "alpha", Audio: &DeviceAudioState{Muted: true}}); err == nil {
+				t.Fatal("Mute was accepted for the removed phone")
+			}
+		})
+	}
+}
+
+func TestRemovingAPausedPhoneClearsItsStatus(t *testing.T) {
+	c, emit, _ := testController(t, nil)
+	emit(Event{Kind: "phones", Phones: []Phone{{Name: "Alpha", Key: "alpha"}}})
+	emit(Event{Kind: "session_begin", Session: 1, PhoneKey: "alpha"})
+	emit(Event{Kind: "session_status", Session: 1, State: "connected"})
+	emit(Event{Kind: "session_end", Session: 1, Message: "receiver_pause"})
+	if s := c.Snapshot(); s.Status != "Phone paused" || s.PhoneKey != "alpha" {
+		t.Fatalf("status %q for %q, want Alpha paused", s.Status, s.PhoneKey)
+	}
+	emit(Event{Kind: "phones"})
+	if s := c.Snapshot(); len(s.Connections) != 0 || s.Status != "Ready for a paired phone" || s.PhoneKey != "" || s.SessionState != "" {
+		t.Fatalf("after removing the paused phone: status %q for %q, %d rows", s.Status, s.PhoneKey, len(s.Connections))
+	}
+}
+
 func TestPhoneSettingsCommandRequiresFreshSelectedSessionAndCopiesPatch(t *testing.T) {
 	c, emit, input := testController(t, nil)
 	emit(Event{Kind: "phones", Phones: []Phone{{Name: "Pixel", Key: "pixel"}}})

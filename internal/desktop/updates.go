@@ -43,6 +43,7 @@ type updateManager struct {
 	available    *updater.Release
 	checking     bool
 	installing   bool
+	installs     uint64 // Installs begun so far; see runCheck.
 	dismissed    bool
 	progressText string
 	statusText   string
@@ -177,6 +178,7 @@ func (m *updateManager) runCheck(manual bool) {
 	}
 	checkFn := m.backend.CheckUpdate
 	ctx := m.ctx
+	installs := m.installs
 	m.mu.Unlock()
 	m.notifyWake()
 
@@ -188,9 +190,10 @@ func (m *updateManager) runCheck(manual bool) {
 		m.mu.Unlock()
 		return
 	}
-	if m.installing {
+	if m.installs != installs {
 		// An install began while this check was under way. The banner and the
-		// status are its progress now, and the user confirmed that release.
+		// status are its progress, or once it has ended its outcome, and the
+		// user confirmed that release. A check started since then answers.
 		m.mu.Unlock()
 		m.notifyWake()
 		return
@@ -275,6 +278,7 @@ func (m *updateManager) StartInstall(rel updater.Release, resumeHost func() bool
 		return false
 	}
 	m.installing = true
+	m.installs++
 	m.dismissed = false
 	m.pendingErr = nil // An earlier install's failure is out of date now.
 	m.progressText = "Downloading MicDrop " + rel.Version + "…"
