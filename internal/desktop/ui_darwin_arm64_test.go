@@ -466,6 +466,20 @@ func TestDarwinDesktopControls(t *testing.T) {
 		t.Fatal("port remains read-only after cleanup")
 	}
 
+	// Mute and Deafen save the phone's audio and nothing else: a port typed
+	// on screen stays unsaved, also once the lists have been refreshed.
+	uiDo(func() { uiSetText(idPort, "9876") })
+	uiClick(idRefreshNetwork)
+	wait(func() bool { return uiEnabledAt(idRefreshNetwork) })
+	uiClick(idDeviceMute)
+	if muted, err := LoadSettings(directory); err != nil || muted.Port != settings.Port || !muted.DeviceAudio[phoneKey].Muted {
+		t.Fatalf("Mute after a refresh saved port %d and muted=%v (err %v), want port %d and muted", muted.Port, muted.DeviceAudio[phoneKey].Muted, err, settings.Port)
+	}
+	if got := uiRead(idPort); got != "9876" {
+		t.Fatalf("Mute replaced the typed port with %q", got)
+	}
+	uiClick(idDeviceMute)
+
 	uiClick(idOptions)
 	uiClick(idNotifications)
 	if !uiCheckedAt(idNotifications) {
@@ -486,7 +500,7 @@ func TestDarwinDesktopControls(t *testing.T) {
 	uiClick(idCheckUpdates)
 	uiClick(idSave)
 	saved, err := LoadSettings(directory)
-	if err != nil || saved.SaveLogs || saved.LogRetention != 3 || saved.CheckUpdates {
+	if err != nil || saved.SaveLogs || saved.LogRetention != 3 || saved.CheckUpdates || saved.Port != 9876 {
 		t.Fatalf("unexpected saved settings: %+v err=%v", saved, err)
 	}
 }
