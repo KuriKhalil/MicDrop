@@ -21,7 +21,7 @@ Windows, Linux, and macOS.
 
 | Component | Version / requirement |
 | --- | --- |
-| Go | 1.26.7, pinned in `go.mod` |
+| Go | 1.26.12, pinned in `go.mod` |
 | Host C++ | C++20; Windows: MinGW-w64 GCC/G++ for cgo and MSVC 2022 x64 for `micdrop_rtc.dll`; Linux x64 / macOS arm64: system GCC or Xcode Clang for cgo and pinned Chromium Clang/libc++ for `libmicdrop_rtc.{so,dylib}` |
 | Host CMake | 3.22 or newer |
 | macOS host | macOS 14.2+ (Sonoma or newer) on Apple Silicon (`arm64`) with Xcode Command Line Tools / SDK |
@@ -102,7 +102,7 @@ Use `devices` / `revoke <full-phone-key>` to remove approval. Existing
 repeated Init keeps the same fingerprint. The commands below without `--paired`
 exercise the legacy ephemeral listener.
 
-Install Go 1.26.7 and a MinGW-w64 toolchain whose `gcc` and `g++` are on PATH.
+Install Go 1.26.12 and a MinGW-w64 toolchain whose `gcc` and `g++` are on PATH.
 From the repository root in PowerShell:
 
 ```powershell
@@ -687,6 +687,11 @@ builds, lint, and JVM contracts.
 The rendezvous job also runs every Go package's tests under the race detector
 (`go test -race ./...`). It has no display, so the Linux desktop GUI tests skip there
 and run in the host job instead.
+Each host job also runs `govulncheck` (pinned to v1.10.0) over every Go package, so
+that the files built only for one desktop OS are checked too. It fails when the Go
+vulnerability database lists an issue in a function that MicDrop's code can reach, in a
+dependency or in the pinned Go release; the fix is usually a newer patch release in
+`go.mod`.
 A separate API 35 KVM emulator job on `ubuntu-24.04` checks Android Keystore signing
 and Conscrypt mutual TLS. Linux checks the known-offset measurement fixtures in an
 isolated Python virtual environment. Windows, Linux (`linux-x64-host`:
