@@ -70,6 +70,7 @@ func TestWindowsDesktopControls(t *testing.T) {
 	class := fmt.Sprintf("MicDrop.Desktop.Test.%d.%d", os.Getpid(), time.Now().UnixNano())
 	started := make(chan func(Event), 1)
 	phoneEdits := make(chan Command, 4)
+	deviceAudio := make(chan Command, 8)
 	hostDone := make(chan struct{})
 	finished := make(chan error, 1)
 	backend := Backend{
@@ -87,6 +88,8 @@ func TestWindowsDesktopControls(t *testing.T) {
 					} else if command.Action == "phone_settings" {
 						emit(Event{Kind: "phone_settings_queued", PhoneKey: command.Value, Session: command.Session})
 						phoneEdits <- command
+					} else if command.Action == "device_audio" {
+						deviceAudio <- command
 					}
 				}
 			}
@@ -223,7 +226,7 @@ func TestWindowsDesktopControls(t *testing.T) {
 		return checked(child(idPhoneFieldBool)) && themeEnabled(child(idPhoneSettingsApply)) &&
 			strings.Contains(status, "phone permissions stay on the phone") && !strings.Contains(status, "Reload")
 	})
-	if !strings.Contains(textAt(child(idDeviceMetrics)), "Network RTT 8 ms") {
+	if !strings.Contains(textAt(child(idDeviceMetrics)), "RTT 8 ms") {
 		t.Fatal("connection statistics did not render with their measured meaning")
 	}
 	// Assistive technology reads the active tab state from the control text while
@@ -267,7 +270,7 @@ func TestWindowsDesktopControls(t *testing.T) {
 			send(hwnd, 0x111, uintptr(page.id), 0)
 			var client rect
 			getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
-			for _, id := range []int{idSave, idLogs, idExit, idMessage, idExpiry, idDeviceCount, idDeviceList, idDeviceMetrics, idDeviceSettings, idPhoneSettingsStatus, idCheckUpdates, idCheckUpdatesNow, idUpdateStatus} {
+			for _, id := range []int{idSave, idLogs, idExit, idMessage, idExpiry, idDeviceCount, idDeviceList, idDeviceMetrics, idDeviceSettings, idDeviceMute, idDeviceDeafen, idPhoneSettingsStatus, idCheckUpdates, idCheckUpdatesNow, idUpdateStatus} {
 				var bounds rect
 				user32.NewProc("GetWindowRect").Call(child(id), uintptr(unsafe.Pointer(&bounds)))
 				user32.NewProc("MapWindowPoints").Call(0, hwnd, uintptr(unsafe.Pointer(&bounds)), 2)
@@ -352,6 +355,45 @@ func TestWindowsDesktopControls(t *testing.T) {
 	if !themeEnabled(child(idPhoneSettingsApply)) {
 		t.Fatal("explicit reload did not rebind editor after same-phone resume")
 	}
+	expectAudio := func(wantMuted, wantDeafened bool) {
+		t.Helper()
+		select {
+		case cmd := <-deviceAudio:
+			if cmd.Value != phoneKey || cmd.Audio == nil || cmd.Audio.Muted != wantMuted || cmd.Audio.Deafened != wantDeafened {
+				t.Fatalf("device_audio = %+v, want muted=%v deafened=%v", cmd, wantMuted, wantDeafened)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("device_audio command did not reach the host")
+		}
+		saved, err := LoadSettings(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := saved.DeviceAudio[phoneKey]
+		if got.Muted != wantMuted || got.Deafened != wantDeafened {
+			t.Fatalf("saved DeviceAudio = %+v, want muted=%v deafened=%v", got, wantMuted, wantDeafened)
+		}
+	}
+	if !themeEnabled(child(idDeviceMute)) || !themeEnabled(child(idDeviceDeafen)) {
+		t.Fatal("host mute/deafen controls were disabled for a selected phone")
+	}
+	send(hwnd, 0x111, uintptr(idDeviceMute), 0)
+	expectAudio(true, false)
+	if textAt(child(idDeviceMute)) != "Unmute" || textAt(child(idDeviceDeafen)) != "Deafen" {
+		t.Fatalf("mute toggled unexpected labels: %q / %q", textAt(child(idDeviceMute)), textAt(child(idDeviceDeafen)))
+	}
+	rowLen := int(send(child(idDeviceList), 0x18A, 0, 0))
+	rowBuf := make([]uint16, rowLen+1)
+	send(child(idDeviceList), 0x189, 0, uintptr(unsafe.Pointer(&rowBuf[0])))
+	if !strings.Contains(string(utf16.Decode(rowBuf[:rowLen])), "[Muted]") {
+		t.Fatal("muted device row missed [Muted] tag")
+	}
+	send(hwnd, 0x111, uintptr(idDeviceDeafen), 0)
+	expectAudio(true, true)
+	send(hwnd, 0x111, uintptr(idDeviceMute), 0)
+	expectAudio(false, true)
+	send(hwnd, 0x111, uintptr(idDeviceDeafen), 0)
+	expectAudio(false, false)
 	send(hwnd, 0x111, uintptr(idStop), 0)
 	select {
 	case <-hostDone:
@@ -548,7 +590,7 @@ func TestWindowsUpdateBannerAndCheck(t *testing.T) {
 	// The lowest controls of each page, the pages as the short layout leaves them.
 	lowest := []int{idRefreshAudio, idCableHelp, idImport, idForget, idExpiry, idCopy, idApprove, idReject,
 		idCheckUpdatesNow, idUpdateStatus, idPhoneSettingsList, idPhoneSettingsStatus}
-	header := []int{idTitle, idStatus, idDeviceCount, idDeviceList, idDeviceMetrics, idStart, idStop, idDeviceSettings}
+	header := []int{idTitle, idStatus, idDeviceCount, idDeviceList, idDeviceMetrics, idStart, idStop, idDeviceSettings, idDeviceMute, idDeviceDeafen}
 	checkPages := func(state string, banner bool) (short, compact bool) {
 		t.Helper()
 		send(hwnd, 0, 0, 0) // Returns once a tick that is laying out has finished.
@@ -573,6 +615,9 @@ func TestWindowsUpdateBannerAndCheck(t *testing.T) {
 			if b := boundsOf(id); b.Top < headerCard.Top || b.Bottom > headerCard.Bottom {
 				t.Errorf("%s: header control %d at %+v is outside the header card %+v", state, id, b, headerCard)
 			}
+		}
+		if overlap(boundsOf(idDeviceMetrics), boundsOf(idDeviceMute)) || overlap(boundsOf(idDeviceMute), boundsOf(idDeviceDeafen)) {
+			t.Errorf("%s: header mute/deafen buttons overlap metrics or each other", state)
 		}
 		if tab := boundsOf(idAudio); tab.Top <= headerCard.Bottom || tab.Bottom >= card.Top {
 			t.Errorf("%s: the tabs at %+v are not between the header card %+v and the content card %+v", state, tab, headerCard, card)

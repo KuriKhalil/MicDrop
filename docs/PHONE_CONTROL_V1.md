@@ -123,7 +123,8 @@ so the UI reloads the phone snapshot before permitting a fresh edit.
 Pausing closes the media/control session. Windows keeps a clearly identified
 last-known Paused row, disables remote settings, and marks old statistics stale.
 Disconnected/offline changes are not queued. The list can hold multiple paired
-devices; the current host still permits only one active audio session.
+devices; paired v3 hosts permit up to four concurrent active audio sessions
+(one per phone).
 
 Network RTT, jitter-buffer time and output queue are measured/estimated counters,
 not end-to-end speaker or microphone delay. The UI names them accordingly.

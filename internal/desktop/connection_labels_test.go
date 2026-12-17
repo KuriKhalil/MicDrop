@@ -12,7 +12,7 @@ func TestConnectionDetailsDoNotPresentOldMeasurementsAsLive(t *testing.T) {
 	now := time.Now()
 	rtt := 35.0
 	device := DeviceConnection{State: "connected", UpdatedAt: now, MetricsAt: now, Settings: &phonecontrol.Snapshot{}, Metrics: ConnectionMetrics{RTTMS: &rtt}}
-	if !phoneSettingsAvailable(device, now) || !strings.Contains(connectionMetricsLabel(device, now), "Network RTT 35 ms") {
+	if !phoneSettingsAvailable(device, now) || !strings.Contains(connectionMetricsLabel(device, now), "RTT 35 ms") {
 		t.Fatal("fresh connected measurements were unavailable")
 	}
 	device.MetricsAt = now.Add(-11 * time.Second)
@@ -62,6 +62,26 @@ func TestUnavailablePhoneSettingsExplainTheCause(t *testing.T) {
 		if got != tc.want || (got == "") != (tc.found && phoneSettingsAvailable(tc.device, now)) || strings.Contains(got, "Android") {
 			t.Fatalf("%s: %q", tc.name, got)
 		}
+	}
+}
+
+func TestDeviceRowLabelShowsHostAudioTags(t *testing.T) {
+	key := strings.Repeat("a", 64)
+	base := DeviceConnection{Key: key, Name: "Pixel 8", State: "connected"}
+	if got := deviceRowLabel(base); got != "Pixel 8 · Connected · aaaaaaaa" {
+		t.Fatalf("plain row = %q", got)
+	}
+	base.HostMuted = true
+	if got := deviceRowLabel(base); !strings.HasSuffix(got, " [Muted]") || strings.Contains(got, "[Deafened]") {
+		t.Fatalf("muted row = %q", got)
+	}
+	base.HostDeafened = true
+	if got := deviceRowLabel(base); !strings.HasSuffix(got, " [Muted] [Deafened]") {
+		t.Fatalf("muted+deafened row = %q", got)
+	}
+	base.HostMuted = false
+	if got := deviceRowLabel(base); !strings.HasSuffix(got, " [Deafened]") || strings.Contains(got, "[Muted]") {
+		t.Fatalf("deafened row = %q", got)
 	}
 }
 

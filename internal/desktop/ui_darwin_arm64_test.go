@@ -71,6 +71,7 @@ func TestDarwinSingleInstanceLock(t *testing.T) {
 func TestDarwinDesktopControls(t *testing.T) {
 	started := make(chan func(Event), 1)
 	phoneEdits := make(chan Command, 4)
+	deviceAudio := make(chan Command, 8)
 	hostDone := make(chan struct{})
 	finished := make(chan error, 1)
 
@@ -89,6 +90,8 @@ func TestDarwinDesktopControls(t *testing.T) {
 					} else if command.Action == "phone_settings" {
 						emit(Event{Kind: "phone_settings_queued", PhoneKey: command.Value, Session: command.Session})
 						phoneEdits <- command
+					} else if command.Action == "device_audio" {
+						deviceAudio <- command
 					}
 				}
 			}
@@ -265,7 +268,7 @@ func TestDarwinDesktopControls(t *testing.T) {
 		return uiCheckedAt(idPhoneFieldBool) && uiEnabledAt(idPhoneSettingsApply) &&
 			strings.Contains(status, "phone permissions stay on the phone") && !strings.Contains(status, "Reload")
 	})
-	if !strings.Contains(uiRead(idDeviceMetrics), "Network RTT 8 ms") {
+	if !strings.Contains(uiRead(idDeviceMetrics), "RTT 8 ms") {
 		t.Fatal("connection statistics did not render with their measured meaning")
 	}
 
@@ -307,7 +310,7 @@ func TestDarwinDesktopControls(t *testing.T) {
 			}
 			uiClick(page.id) // clicking the active tab again must keep it selected
 		}
-		for _, id := range []int{idSave, idLogs, idExit, idMessage, idExpiry, idDeviceCount, idDeviceList, idDeviceMetrics, idDeviceSettings, idPhoneSettingsStatus, idCheckUpdates, idCheckUpdatesNow, idUpdateStatus} {
+		for _, id := range []int{idSave, idLogs, idExit, idMessage, idExpiry, idDeviceCount, idDeviceList, idDeviceMetrics, idDeviceSettings, idDeviceMute, idDeviceDeafen, idPhoneSettingsStatus, idCheckUpdates, idCheckUpdatesNow, idUpdateStatus} {
 			var x, y, w, h, winW, winH int
 			var ok bool
 			uiDo(func() {
@@ -414,6 +417,37 @@ func TestDarwinDesktopControls(t *testing.T) {
 	if !uiEnabledAt(idPhoneSettingsApply) {
 		t.Fatal("explicit reload did not rebind editor after same-phone resume")
 	}
+
+	expectAudio := func(wantMuted, wantDeafened bool) {
+		t.Helper()
+		select {
+		case cmd := <-deviceAudio:
+			if cmd.Value != phoneKey || cmd.Audio == nil || cmd.Audio.Muted != wantMuted || cmd.Audio.Deafened != wantDeafened {
+				t.Fatalf("device_audio = %+v, want muted=%v deafened=%v", cmd, wantMuted, wantDeafened)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("device_audio command did not reach the host")
+		}
+		saved, err := LoadSettings(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := saved.DeviceAudio[phoneKey]
+		if got.Muted != wantMuted || got.Deafened != wantDeafened {
+			t.Fatalf("saved DeviceAudio = %+v, want muted=%v deafened=%v", got, wantMuted, wantDeafened)
+		}
+	}
+	uiClick(idDeviceMute)
+	expectAudio(true, false)
+	if uiRead(idDeviceMute) != "Unmute" || uiRead(idDeviceDeafen) != "Deafen" {
+		t.Fatalf("mute toggled unexpected labels: %q / %q", uiRead(idDeviceMute), uiRead(idDeviceDeafen))
+	}
+	uiClick(idDeviceDeafen)
+	expectAudio(true, true)
+	uiClick(idDeviceMute)
+	expectAudio(false, true)
+	uiClick(idDeviceDeafen)
+	expectAudio(false, false)
 
 	uiClick(idStop)
 	select {

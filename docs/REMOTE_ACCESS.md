@@ -1,8 +1,8 @@
 # Remote access and rendezvous
 
 Remote mode is opt-in and uses the existing paired identity. Ordinary LAN mode
-makes no rendezvous or public STUN requests. The host accepts one active phone
-media session. Configure infrastructure only when remote access is needed.
+makes no rendezvous or public STUN requests. Paired hosts accept up to four
+simultaneous phone media sessions. Configure infrastructure only when remote access is needed.
 
 Functional Windows/Android coverage includes direct and forced-relay media,
 TURN TCP/TLS fallback, handoffs, credential renewal and relay outage recovery on
@@ -70,14 +70,14 @@ bounded authenticated request to Windows.
 | Configuration | 64 KiB; 1–16 routes; all host/client tokens distinct |
 | Accepted TCP connections | 160, including TLS handshakes and ordinary requests |
 | HTTP headers | 4 KiB configured maximum; five-second header deadline |
-| Requests | Global 60/second with burst 120; per token 5/second with burst 10 |
-| WebSockets per route | Four host and four client sockets, including waiters |
+| Requests | Global 60/second with burst 120; per token 12/second with burst 24 |
+| WebSockets per route | Eight host and eight client sockets, including waiters |
 | Waiting for opposite role | 25 seconds |
 | Active socket | 30 seconds without application data; five-second write deadline; one-hour absolute lifetime |
 | Frame and queue | 64 KiB per binary message; one queued message per direction, with bounded in-flight reads/writes |
 | Traffic per direction | 64 KiB/second with 256 KiB burst; 64 MiB total per socket |
 | Frame rate per direction | 64/second with burst 128 |
-| ICE credential requests | Two/minute per token, burst two |
+| ICE credential requests | Eight/minute per token, burst eight |
 | STUN/TURN URLs | At most four of each; explicit hostname/IP, port and supported transport |
 | TURN credential lifetime | Ten minutes |
 

@@ -64,6 +64,8 @@ const (
 	idDeviceList
 	idDeviceMetrics
 	idDeviceSettings
+	idDeviceMute
+	idDeviceDeafen
 	idPhoneSettingsTitle
 	idPhoneSettingsGroup
 	idPhoneSettingsList
@@ -385,7 +387,7 @@ func (u *desktopWindow) controlOnCard(id int, c control) bool {
 		return true
 	}
 	switch id {
-	case idTitle, idStatus, idDeviceCount, idDeviceList, idDeviceMetrics, idStart, idStop, idDeviceSettings:
+	case idTitle, idStatus, idDeviceCount, idDeviceList, idDeviceMetrics, idStart, idStop, idDeviceSettings, idDeviceMute, idDeviceDeafen:
 		return true
 	}
 	return false
@@ -497,11 +499,14 @@ func (u *desktopWindow) setLabelRole(id int, role labelRole) {
 }
 func (u *desktopWindow) setButtonRole(id int, role buttonRole) {
 	c, ok := u.controls[id]
-	if !ok {
+	if !ok || c.buttonRole == role {
 		return
 	}
 	c.buttonRole = role
 	u.controls[id] = c
+	if c.handle != 0 {
+		invalidateRect.Call(c.handle, 0, 1)
+	}
 }
 func (u *desktopWindow) build() error {
 	var first error
@@ -546,11 +551,13 @@ func (u *desktopWindow) build() error {
 	u.setLabelRole(idStatus, labelRoleStatus)
 	add(idDeviceCount, "STATIC", "0 devices connected", 0, -1, 188, 16, -268, 20)
 	add(idDeviceList, "LISTBOX", "", 0x10000|0x800000|0x200000|1|0x10|0x40, -1, 188, 38, -268, 52)
-	add(idDeviceMetrics, "STATIC", "Select a phone to view its connection.", 0, -1, 188, 96, -30, 38)
+	add(idDeviceMetrics, "STATIC", "Select a phone to view its connection.", 0, -1, 188, 96, -268, 38)
 	u.setLabelRole(idDeviceMetrics, labelRoleHint)
 	button(idStart, "&Start host", buttonRolePrimary, -1, -252, 20, 106)
 	button(idStop, "S&top host", buttonRoleDestructive, -1, -136, 20, 106)
 	button(idDeviceSettings, "Device settings…", buttonRoleDefault, -1, -252, 58, 222)
+	button(idDeviceMute, "Mute", buttonRoleDefault, -1, -252, 96, 106)
+	button(idDeviceDeafen, "Deafen", buttonRoleDefault, -1, -136, 96, 106)
 
 	button(idAudio, "&Audio", buttonRoleTab, -1, 16, 152, 108)
 	button(idConnection, "&Connection", buttonRoleTab, -1, 132, 152, 124)
@@ -1172,6 +1179,10 @@ func (u *desktopWindow) action(id int) {
 		u.selectPage(3)
 	case idDeviceSettings:
 		u.openPhoneSettings()
+	case idDeviceMute:
+		u.toggleDeviceAudio(true, false)
+	case idDeviceDeafen:
+		u.toggleDeviceAudio(false, true)
 	case idPhoneSettingsBack:
 		u.selectPage(2)
 	case idPhoneSettingsApply:
@@ -1280,7 +1291,11 @@ func (u *desktopWindow) action(id int) {
 		}
 		key := u.phoneKeys[idx]
 		if u.askConfirm("Remove this phone and stop its active stream?\r\n\r\nPhone key: " + key) {
-			u.showErr(u.controller.Command(Command{Action: "revoke", Value: key}))
+			if err := u.controller.Command(Command{Action: "revoke", Value: key}); err != nil {
+				u.showErr(err)
+			} else {
+				u.clearSavedDeviceAudio(key)
+			}
 		}
 	case idCopy:
 		if state.Link != "" {

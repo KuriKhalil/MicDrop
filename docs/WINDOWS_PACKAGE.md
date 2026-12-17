@@ -39,7 +39,7 @@ when prompted. A rule for an old portable path does not cover the installed app.
   endpoint in the receiving app (usually **CABLE Output**). Test with headphones
   and keep Windows input monitoring off to avoid feedback.
 
-One phone may stream at a time. Bluetooth microphone use may reduce playback
+Up to four paired phones may stream simultaneously (one session per phone). Bluetooth microphone use may reduce playback
 quality. Remote access requires separate rendezvous/TURN setup; it is optional
 and is not needed for LAN playback.
 

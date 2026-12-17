@@ -117,16 +117,22 @@ Windows build older than the reason header ignores it.
 ## Persistent device status and phone settings
 
 The header stays visible across Audio, Connection, Phones and Options. It lists
-approved phones, counts currently connected streams, and shows the selected
-phone's Connecting, Connected, Reconnecting, Paused, Interrupted or Offline
-state. The list has room to grow, and the host supports only one active media
-stream.
+approved phones, counts currently connected streams (up to 4 simultaneous paired
+phones), and shows the selected phone's Connecting, Connected, Reconnecting,
+Paused, Interrupted or Offline state. Use the **Mute** and **Deafen** buttons
+below **Device settings…** to toggle independent server-side microphone mute
+(blocks that phone's mic from entering the virtual cable) and desktop-audio
+deafen (sends silence to that phone) per device; active states appear as
+`[Muted]` and `[Deafened]` tags in the device list and persist in
+`desktop-v1.json` across restarts (unmodified mobile apps do not yet show a
+host-muted/deafened indicator).
 Pausing closes the transport; Paused is explicitly a last-reported state rather
 than proof the phone is reachable. Settings controls and live statistics are
 unavailable until it reconnects. Stale telemetry is never displayed as current.
 
-Statistics are **Network RTT**, **RTP jitter**, **Playback buffer** and an estimated
-**Output queue**. None measures physical speaker or microphone delay. Live
+Statistics are labeled compactly as **RTT**, **Jitter**, **Buffer** and an
+estimated **Queue** (network RTT, RTP jitter, playback buffer, and output
+queue). None measures physical speaker or microphone delay. Live
 statistics continue while Windows file logging is off; the phone reports that
 Windows is not recording them.
 
