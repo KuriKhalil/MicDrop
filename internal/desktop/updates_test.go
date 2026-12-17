@@ -393,6 +393,83 @@ func TestUpdateManagerIgnoresCheckThatEndsDuringInstall(t *testing.T) {
 	}
 }
 
+// The check can also end after the install it overlapped has ended. Its
+// answer is older than the install's outcome and must not replace it, while a
+// check started afterwards still answers.
+func TestUpdateManagerKeepsTheInstallOutcomeFromAnOlderCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result error
+		status string
+	}{
+		{name: "setup started", status: "Installer started for MicDrop " + testUpdateRelease().Version + "."},
+		{name: "install failed", result: errors.New("fixture failed"), status: "Update failed: fixture failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rel := testUpdateRelease()
+			asked, answer := make(chan struct{}, 3), make(chan *updater.Release, 1)
+			answer <- &rel
+			m := newUpdateManager(Backend{
+				CanInstall: true,
+				CheckUpdate: func(ctx context.Context, _ bool) (*updater.Release, error) {
+					asked <- struct{}{}
+					select {
+					case latest := <-answer:
+						return latest, nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				},
+				InstallUpdate: func(context.Context, updater.Release, func() bool, func(string)) error {
+					return tc.result
+				},
+			})
+			defer m.Close()
+			m.runCheck(true)
+			<-asked
+
+			older := make(chan struct{})
+			go func() {
+				m.runCheck(true)
+				close(older)
+			}()
+			<-asked
+			if !m.StartInstall(rel, nil) {
+				t.Fatal("StartInstall did not start the install")
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for m.Snapshot().Installing {
+				if time.Now().After(deadline) {
+					t.Fatal("the install did not end")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			outcome := m.Snapshot()
+			if outcome.StatusText != tc.status {
+				t.Fatalf("status after the install is %q, want %q", outcome.StatusText, tc.status)
+			}
+			answer <- nil // The older check: nothing newer.
+			select {
+			case <-older:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the older check did not end")
+			}
+			if got := m.Snapshot(); got.StatusText != outcome.StatusText || got.Checking || got.Available == nil || *got.Available != rel {
+				t.Fatalf("an older check changed the install's outcome from %+v to %+v", outcome, got)
+			}
+			if err := m.TakeError(); !errors.Is(err, tc.result) {
+				t.Fatalf("TakeError = %v, want %v", err, tc.result)
+			}
+
+			answer <- nil // A new check answers as usual.
+			m.runCheck(true)
+			if got := m.Snapshot(); got.StatusText != "MicDrop "+m.currentVer+" is up to date." || got.Available != nil {
+				t.Fatalf("a check after the install did not answer: %+v", got)
+			}
+		})
+	}
+}
+
 func TestUpdateManagerFallsBackToDownloadWhenCannotInstall(t *testing.T) {
 	m := newUpdateManager(Backend{
 		CanInstall: false,
