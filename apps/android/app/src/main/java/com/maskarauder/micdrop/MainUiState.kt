@@ -34,6 +34,16 @@ internal fun canConnectFromIdle(
     (entered.isNotEmpty() || savedAvailable) &&
     (!microphoneEnabled || PairingInvitation.isPairingLink(entered) || microphoneReady)
 
+internal const val RECONNECT_LABEL = "Reconnect"
+internal const val PAUSED_RECONNECT_STATUS = "Paused. Tap $RECONNECT_LABEL here or Play in the media controls."
+
+// A paused playback session says that Play reconnects. Play is a media control; in the app the action
+// that reconnects is the Reconnect button, so the status names it while that button is offered. Lines
+// after the first, such as the computer's acknowledgement, are kept.
+internal fun pausedStatus(message: String, reconnectOffered: Boolean): String =
+    if (reconnectOffered && message.startsWith(PAUSED_MESSAGE)) PAUSED_RECONNECT_STATUS + message.removePrefix(PAUSED_MESSAGE)
+    else message
+
 internal fun statusTone(
     local: Boolean,
     pendingConnect: Boolean,
