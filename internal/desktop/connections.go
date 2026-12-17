@@ -104,7 +104,15 @@ func (c *Controller) syncPhones() {
 	for key := range c.connections {
 		if !allowed[key] {
 			delete(c.connections, key)
+		}
+	}
+	for key := range c.paused {
+		if !allowed[key] {
 			delete(c.paused, key)
+		}
+	}
+	for key := range c.deviceAudio {
+		if !allowed[key] {
 			delete(c.deviceAudio, key)
 		}
 	}

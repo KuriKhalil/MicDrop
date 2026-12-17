@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maskarauder/MicDrop/internal/diagnostics"
@@ -35,6 +36,7 @@ func (r offerRequest) valid(version int) bool {
 
 type Server struct {
 	mu                           sync.Mutex
+	activeSession                atomic.Pointer[string]
 	peer                         rtc.Peer
 	invitation, session          string
 	expires, claimedAt, lastSeen time.Time
@@ -53,6 +55,7 @@ type Server struct {
 	phoneMuted                   bool
 	hostMuted                    bool
 	hostDeafened                 bool
+	hostAudioGen                 uint64
 	appliedMicMuted              bool
 	connectionDiagnostics        bool
 	recovery                     iceRecovery
@@ -148,6 +151,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.session = secret
+		tok := secret
+		s.activeSession.Store(&tok)
 		selectSignalingRoute(s.peer, r)
 		var offer string
 		if p, ok := s.peer.(rtc.TricklePeer); ok && s.version == 3 && r.Header.Get("X-MicDrop-Trickle-ICE") == "1" {
@@ -485,7 +490,11 @@ func readJSONLimit(w http.ResponseWriter, r *http.Request, value any, limit int6
 	return decoder.Decode(new(any)) == io.EOF
 }
 
-func (s *Server) stop(reason string) { s.stopped = true; s.endReason = reason }
+func (s *Server) stop(reason string) {
+	s.stopped = true
+	s.endReason = reason
+	s.activeSession.Store(nil)
+}
 
 func (s *Server) EndReason() string {
 	s.mu.Lock()
@@ -494,9 +503,8 @@ func (s *Server) EndReason() string {
 }
 
 func (s *Server) hasSession(auth string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.claimed && !s.stopped && equalToken(auth, s.session)
+	tok := s.activeSession.Load()
+	return tok != nil && equalToken(auth, *tok)
 }
 
 func (s *Server) applyInitialDesktopMute() error {
@@ -508,15 +516,19 @@ func (s *Server) applyInitialDesktopMute() error {
 	if dp, ok := s.peer.(rtc.DesktopPeer); ok {
 		return dp.SetDesktopMuted(true)
 	}
-	return nil
+	return errors.New("desktop audio mute unavailable")
 }
 
-func (s *Server) setHostAudioMute(muted, deafened bool) error {
+func (s *Server) setHostAudioMute(gen uint64, muted, deafened bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.hostMuted = muted
-	s.hostDeafened = deafened
+	if gen != 0 && gen < s.hostAudioGen {
+		return nil
+	}
+	s.hostAudioGen = gen
 	if s.stopped {
+		s.hostMuted = muted
+		s.hostDeafened = deafened
 		return nil
 	}
 	// A desktop playback error is returned only after the microphone gate
@@ -524,20 +536,32 @@ func (s *Server) setHostAudioMute(muted, deafened bool) error {
 	var desktopErr error
 	if !s.microphone || s.duplex {
 		if dp, ok := s.peer.(rtc.DesktopPeer); ok {
-			desktopErr = dp.SetDesktopMuted(deafened)
+			if desktopErr = dp.SetDesktopMuted(deafened); desktopErr == nil {
+				s.hostDeafened = deafened
+			}
+		} else {
+			s.hostDeafened = deafened
 		}
+	} else {
+		s.hostDeafened = deafened
 	}
+	prevMuted := s.hostMuted
+	s.hostMuted = muted
 	if s.microphone && s.answered {
 		effective := s.phoneMuted || s.hostMuted
 		if effective != s.appliedMicMuted {
 			if mp, ok := s.peer.(rtc.MicrophonePeer); ok {
 				if err := mp.SetMicrophoneMuted(effective); err != nil {
+					s.hostMuted = prevMuted
 					s.stop("microphone_bridge_failed")
 					return err
 				}
 				s.appliedMicMuted = effective
 			}
 		}
+	}
+	if desktopErr != nil {
+		s.stop("audio_session_lost")
 	}
 	return desktopErr
 }

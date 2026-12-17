@@ -306,3 +306,64 @@ func TestHostAudioMuteAndDeafenAreIndependentAndPreservePhoneConsent(t *testing.
 		t.Fatal("Mute left the microphone open because desktop playback failed")
 	}
 }
+
+func TestCancelledOffersEnforcePerClientCapAndRevokePrunes(t *testing.T) {
+	auth := &multiAuthority{allowed: map[string]bool{"p1": true, "p2": true}}
+	h, err := NewPairedHost(auth, func(time.Time, OfferOptions) (Resources, error) {
+		return Resources{Peer: &fakePeer{}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close("test")
+
+	cancel := func(client string) int {
+		nonce, err := Secret()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return attemptCall(h, client, "/cancel-offer", nonce, `{"version":3}`).Code
+	}
+	for i := 0; i < maxCancelledOffersPerClient; i++ {
+		if code := cancel("p1"); code != 200 {
+			t.Fatalf("p1 cancel %d = %d, want 200", i, code)
+		}
+	}
+	if code := cancel("p1"); code != 429 {
+		t.Fatalf("p1 cancel over per-client cap = %d, want 429", code)
+	}
+	// p2 must still be allowed to cancel its own offers.
+	if code := cancel("p2"); code != 200 {
+		t.Fatalf("p2 cancel blocked by p1 = %d, want 200", code)
+	}
+	auth.allowed["p1"] = false
+	h.Revoke("p1")
+	h.mu.Lock()
+	remaining := len(h.cancelledOffers)
+	h.mu.Unlock()
+	if remaining != 1 {
+		t.Fatalf("expected only p2 tombstone after revoking p1, got %d", remaining)
+	}
+}
+
+func TestApplyInitialDesktopMuteFailsClosedWithoutDesktopPeer(t *testing.T) {
+	auth := &multiAuthority{allowed: map[string]bool{"p1": true}}
+	h, err := NewPairedHost(auth, func(time.Time, OfferOptions) (Resources, error) {
+		return Resources{ID: 1, Peer: &fakePeer{}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close("test")
+
+	if err := h.SetHostAudioMute("p1", false, true); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "https://192.168.1.2/offer", strings.NewReader(`{"version":3}`))
+	r.Header.Set("X-Test-Client", "p1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 500 {
+		t.Fatalf("expected 500 when peer lacks DesktopPeer while deafened, got %d", w.Code)
+	}
+}

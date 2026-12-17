@@ -61,6 +61,7 @@ type Snapshot struct {
 	Expires      time.Time
 	Pending      Pending
 	Phones       []Phone
+	PhonesLoaded bool
 	Connections  []DeviceConnection
 	Revision     uint64
 }
@@ -443,6 +444,7 @@ func (c *Controller) publish(generation uint64, e Event) {
 		c.state.Message = e.Message
 	case "phones":
 		c.state.Phones = append([]Phone(nil), e.Phones...)
+		c.state.PhonesLoaded = true
 		c.syncPhones()
 	case "device_audio":
 		if e.PhoneKey != "" && e.Audio != nil {
