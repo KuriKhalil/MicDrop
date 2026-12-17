@@ -600,6 +600,7 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
         << ",\"bridge_error_hresult\":" << bridge_error.hresult
         << ",\"bridge_error_operation\":" << std::quoted(bridge_error.message)
         << ",\"microphone_muted\":" << (device->MicrophoneMuted() ? "true" : "false")
+        << ",\"desktop_muted\":" << (device->DesktopMuted() ? "true" : "false")
         << ",\"bridge_frames_submitted\":" << device->BridgeFrames()
         << ",\"bridge_nonzero_frames_provided\":" << device->BridgeNonzeroFrames()
         << ",\"bridge_buffer_frames\":" << device->BridgeBufferFrames()
@@ -642,7 +643,7 @@ __attribute__((visibility("hidden"))) int XQueryKeymap(void*, char keys[32]) {
   return 0;
 }
 #endif
-uint32_t mdr_abi_version(void) { return 8; }
+uint32_t mdr_abi_version(void) { return 9; }
 int mdr_configure_ice(mdr_peer* peer, const mdr_ice_server* servers, size_t count,
     int force_relay, char* error, size_t size) {
   return Guard(error, size, [&] {
@@ -764,6 +765,12 @@ int mdr_microphone_mute(mdr_peer* peer, int muted, char* error, size_t size) {
   return Guard(error, size, [&] {
     Check(peer && micdrop::MicrophoneReturn(peer->source) && (muted == 0 || muted == 1), "Invalid microphone control");
     Check(peer->device->SetMicrophoneMuted(muted != 0), "Microphone cable did not apply mute state");
+  });
+}
+int mdr_desktop_mute(mdr_peer* peer, int muted, char* error, size_t size) {
+  return Guard(error, size, [&] {
+    Check(peer && micdrop::DesktopSource(peer->source) && (muted == 0 || muted == 1), "Invalid desktop audio control");
+    peer->device->SetDesktopMuted(muted != 0);
   });
 }
 int mdr_test_duplex_accept(mdr_peer* peer, const char* offer, char* answer, size_t capacity, char* error, size_t size) {

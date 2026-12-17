@@ -25,6 +25,7 @@ typedef struct {
   int (*restart_offer)(mdr_peer*, char*, size_t, char*, size_t);
   int (*answer)(mdr_peer*, const char*, char*, size_t);
   int (*microphone_mute)(mdr_peer*, int, char*, size_t);
+  int (*desktop_mute)(mdr_peer*, int, char*, size_t);
   int (*configure_ice)(mdr_peer*, const mdr_ice_server*, size_t, int, char*, size_t);
   int (*status)(mdr_peer*, char*, size_t);
   void (*destroy)(mdr_peer*);
@@ -49,6 +50,7 @@ static int mdr_unix_load(const char* path, mdr_unix_lib* out, int* wrong_abi) {
   *(void**)(&out->restart_offer) = dlsym(h, "mdr_restart_offer");
   *(void**)(&out->answer) = dlsym(h, "mdr_answer");
   *(void**)(&out->microphone_mute) = dlsym(h, "mdr_microphone_mute");
+  *(void**)(&out->desktop_mute) = dlsym(h, "mdr_desktop_mute");
   *(void**)(&out->configure_ice) = dlsym(h, "mdr_configure_ice");
   *(void**)(&out->status) = dlsym(h, "mdr_status");
   *(void**)(&out->destroy) = dlsym(h, "mdr_destroy");
@@ -56,12 +58,12 @@ static int mdr_unix_load(const char* path, mdr_unix_lib* out, int* wrong_abi) {
   if (!out->abi_version || !out->create_configured || !out->create_duplex_configured ||
       !out->offer || !out->trickle_offer || !out->local_ice || !out->add_ice ||
       !out->remove_ice || !out->restart_offer || !out->answer || !out->microphone_mute ||
-      !out->configure_ice || !out->status || !out->destroy) {
+      !out->desktop_mute || !out->configure_ice || !out->status || !out->destroy) {
     dlclose(h);
     memset(out, 0, sizeof(*out));
     return 2;
   }
-  if (out->abi_version() != 8) {
+  if (out->abi_version() != 9) {
     *wrong_abi = 1;
     dlclose(h);
     memset(out, 0, sizeof(*out));
@@ -133,6 +135,12 @@ static int mdr_unix_microphone_mute(
     const mdr_unix_lib* lib, uintptr_t peer, int muted,
     char* err_buf, size_t err_size) {
   return lib->microphone_mute((mdr_peer*)peer, muted, err_buf, err_size);
+}
+
+static int mdr_unix_desktop_mute(
+    const mdr_unix_lib* lib, uintptr_t peer, int muted,
+    char* err_buf, size_t err_size) {
+  return lib->desktop_mute((mdr_peer*)peer, muted, err_buf, err_size);
 }
 
 static int mdr_unix_status(const mdr_unix_lib* lib, uintptr_t peer, char* json, size_t capacity) {
@@ -229,6 +237,7 @@ type nativePeer struct {
 	iceProvider           ICEProvider
 	localSignaling        bool
 	microphone            bool
+	desktop               bool
 }
 
 func cStringChecked(s string) (*C.char, error) {
@@ -282,6 +291,7 @@ func open(endpoint string, source int, microphoneEndpoint string, options ...Opt
 	p := &nativePeer{
 		lib:        lib,
 		microphone: source == 3 || source == 5 || source == 6,
+		desktop:    source < 2 || source >= 5,
 		continuous: continuous == 1,
 	}
 	message := make([]byte, 512)
@@ -326,6 +336,25 @@ func (p *nativePeer) SetMicrophoneMuted(muted bool) error {
 	}
 	message := make([]byte, 512)
 	rc := C.mdr_unix_microphone_mute(
+		p.lib, p.handle, value, (*C.char)(unsafe.Pointer(&message[0])), C.size_t(len(message)))
+	if rc != 0 {
+		return nativeError(message)
+	}
+	return nil
+}
+
+func (p *nativePeer) SetDesktopMuted(muted bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.handle == 0 || !p.desktop {
+		return errors.New("desktop audio session unavailable")
+	}
+	value := C.int(0)
+	if muted {
+		value = 1
+	}
+	message := make([]byte, 512)
+	rc := C.mdr_unix_desktop_mute(
 		p.lib, p.handle, value, (*C.char)(unsafe.Pointer(&message[0])), C.size_t(len(message)))
 	if rc != 0 {
 		return nativeError(message)

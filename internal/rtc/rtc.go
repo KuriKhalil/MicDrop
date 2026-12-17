@@ -27,6 +27,7 @@ type Status struct {
 	BridgeErrorHRESULT   int32    `json:"bridge_error_hresult,omitempty"`
 	BridgeErrorOperation string   `json:"bridge_error_operation,omitempty"`
 	MicrophoneMuted      bool     `json:"microphone_muted"`
+	DesktopMuted         bool     `json:"desktop_muted"`
 	ReturnPackets        uint64   `json:"return_packets_received"`
 	ReturnBytes          uint64   `json:"return_bytes_received"`
 	BridgeFrames         uint64   `json:"bridge_frames_submitted"`
@@ -83,6 +84,14 @@ type RestartPeer interface {
 type MicrophonePeer interface {
 	Peer
 	SetMicrophoneMuted(bool) error
+}
+
+// DesktopPeer is implemented by any peer that sends desktop audio.
+// Control may be applied before or after Answer so persisted deafen takes
+// effect before the first frame.
+type DesktopPeer interface {
+	Peer
+	SetDesktopMuted(bool) error
 }
 
 type Peer interface {
