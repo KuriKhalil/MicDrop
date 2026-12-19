@@ -1457,10 +1457,16 @@ internal class StreamReceiver(
                 }
             }
         }
-        microphoneAppliedMuted = muted
-        microphoneControlDirty = false
+        val outcome = resolveMicrophoneApplyOutcome(
+            muted = muted,
+            desired = microphoneDesiredMuted.get(),
+            captureEnabled = captureEnabled,
+            previousApplied = microphoneAppliedMuted,
+        )
+        microphoneAppliedMuted = outcome.appliedMuted
+        microphoneControlDirty = outcome.controlDirty
         onMicrophoneSelection(microphoneRouting.currentSelection())
-        onMicrophoneState(microphoneDesiredMuted.get(), false)
+        onMicrophoneState(outcome.desiredMuted, outcome.pending)
     }
 
     private fun setHostMicrophoneGate(token: String, muted: Boolean, timeout: Int? = null) {

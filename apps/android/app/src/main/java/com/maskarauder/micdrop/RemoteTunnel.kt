@@ -94,7 +94,11 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
             if (ready || text != "$PROTOCOL ready") abort() else ready = true
         }
         override fun onMessage(bytes: ByteBuffer) {
-            if (!ready || !bytes.hasRemaining() || bytes.remaining() > 65536 || !queue.offer(bytes)) abort()
+            if (!ready || !bytes.hasRemaining() || bytes.remaining() > 65536) {
+                abort()
+                return
+            }
+            enqueueIncoming(bytes)
         }
         override fun onClose(code: Int, reason: String, remote: Boolean) { stopped.set(true) }
         override fun onError(error: Exception) {
@@ -163,9 +167,21 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
             while (client.hasBufferedData()) { check(); Thread.sleep(5) }
         }
     }
+    internal fun enqueueIncoming(bytes: ByteBuffer): Boolean {
+        while (!stopped.get() && !closing.get()) {
+            try {
+                if (queue.offer(bytes, 100, TimeUnit.MILLISECONDS)) return true
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return false
+    }
     override fun close() {
         stopped.set(true)
         if (!closing.compareAndSet(false, true)) return
+        queue.clear()
         runCatching { ownedSocket.get()?.close() }
         runCatching { client.closeConnection(1000, "") }
     }

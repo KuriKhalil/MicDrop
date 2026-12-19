@@ -2,12 +2,18 @@ package com.maskarauder.micdrop
 
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.java_websocket.WebSocketImpl
 import org.java_websocket.WebSocketListener
 import org.java_websocket.exceptions.LimitExceededException
 import org.java_websocket.framing.BinaryFrame
 import org.java_websocket.framing.ContinuousFrame
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteTunnelDraftTest {
@@ -57,5 +63,60 @@ class RemoteTunnelDraftTest {
             draft.processFrame(socket, binary(32_768, fin = false))
             draft.processFrame(socket, continuation(32_768, fin = true))
         }
+    }
+
+    @Test fun enqueueIncomingAppliesBackpressureAcrossMoreThanEightFrames() {
+        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "a".repeat(43), false), checkpoint = {})
+        val frameCount = 20
+        val allEnqueued = AtomicBoolean(true)
+        val producerDone = CountDownLatch(1)
+        val producer = Thread {
+            try {
+                for (i in 0 until frameCount) {
+                    val payload = ByteArray(1024) { i.toByte() }
+                    if (!tunnel.enqueueIncoming(ByteBuffer.wrap(payload))) {
+                        allEnqueued.set(false)
+                        break
+                    }
+                }
+            } finally {
+                producerDone.countDown()
+            }
+        }
+        producer.start()
+
+        val received = ByteArray(1024)
+        for (i in 0 until frameCount) {
+            var offset = 0
+            while (offset < received.size) {
+                val n = tunnel.read(received, offset, received.size - offset)
+                assertTrue("unexpected EOF at frame $i", n > 0)
+                offset += n
+            }
+            assertArrayEquals(ByteArray(1024) { i.toByte() }, received)
+        }
+        assertTrue(producerDone.await(3, TimeUnit.SECONDS))
+        assertTrue(allEnqueued.get())
+        tunnel.close()
+    }
+
+    @Test fun closeUnblocksFullIncomingQueue() {
+        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "a".repeat(43), false), checkpoint = {})
+        repeat(8) {
+            assertTrue(tunnel.enqueueIncoming(ByteBuffer.wrap(byteArrayOf(it.toByte()))))
+        }
+        val started = CountDownLatch(1)
+        val result = AtomicBoolean(true)
+        val blocked = Thread {
+            started.countDown()
+            result.set(tunnel.enqueueIncoming(ByteBuffer.wrap(byteArrayOf(9))))
+        }
+        blocked.start()
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        Thread.sleep(50)
+        tunnel.close()
+        blocked.join(2000)
+        assertFalse("enqueueIncoming stayed blocked after close()", blocked.isAlive)
+        assertFalse(result.get())
     }
 }
