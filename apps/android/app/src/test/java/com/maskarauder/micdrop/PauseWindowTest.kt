@@ -58,4 +58,12 @@ class PauseWindowTest {
         assertFalse(window.expirePlayback(session, "live", 400_000))
         assertEquals(SessionPhase.STOPPING, session.view.phase)
     }
+
+    @Test fun remainingMsSupportsReschedulingOnEarlyClockWakeup() {
+        assertEquals(1L, window.remainingMs(300_999))
+        assertEquals(0L, window.remainingMs(301_000))
+        assertEquals(0L, window.remainingMs(305_000))
+        assertTrue(window.expirePlayback(session, "live", 301_000))
+        assertNull(window.remainingMs(301_000))
+    }
 }

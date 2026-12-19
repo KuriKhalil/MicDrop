@@ -7,6 +7,7 @@ internal class PauseWindow(val limitMs: Long = 5 * 60 * 1000L) {
     private var deadlineMs: Long? = null
     fun retain(nowMs: Long) { if (deadlineMs == null) deadlineMs = nowMs + limitMs }
     fun expired(nowMs: Long): Boolean = deadlineMs?.let { nowMs >= it } ?: false
+    fun remainingMs(nowMs: Long): Long? = deadlineMs?.let { (it - nowMs).coerceAtLeast(0L) }
     fun clear() { deadlineMs = null }
 
     // Playback keeps a manual Play ticket. Duplex instead ends the session
