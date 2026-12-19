@@ -73,7 +73,7 @@ type Server struct {
 	mu                                               sync.Mutex
 	config                                           Config
 	principals                                       map[[32]byte]*principal
-	global                                           bucket
+	global, unauth                                   bucket
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
 	closed                                           bool
@@ -95,7 +95,10 @@ func New(config Config) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	routes := max(1, len(config.Routes))
-	s := &Server{config: config, principals: map[[32]byte]*principal{}, global: newBucket(float64(120*routes), float64(60*routes)), ctx: ctx, cancel: cancel, now: time.Now,
+	s := &Server{config: config, principals: map[[32]byte]*principal{},
+		global: newBucket(float64(120*routes), float64(60*routes)),
+		unauth: newBucket(float64(60*routes), float64(30*routes)),
+		ctx:    ctx, cancel: cancel, now: time.Now,
 		waitTimeout: 25 * time.Second, idleTimeout: 30 * time.Second, writeTimeout: 5 * time.Second, lifetime: time.Hour}
 	for _, r := range config.Routes {
 		state := &routeState{}
@@ -130,28 +133,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unsupported request", http.StatusBadRequest)
 		return
 	}
+	headers := r.Header.Values("Authorization")
+	var tokenHash [32]byte
+	hasToken := len(headers) == 1 && len(headers[0]) == 50 && strings.HasPrefix(headers[0], "Bearer ")
+	if hasToken {
+		tokenHash = sha256.Sum256([]byte(headers[0][7:]))
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if !s.global.allow(s.now(), 1) {
-		s.mu.Unlock()
-		http.Error(w, "Try later", http.StatusTooManyRequests)
-		return
-	}
-	headers := r.Header.Values("Authorization")
+	now := s.now()
 	var p *principal
-	if len(headers) == 1 && len(headers[0]) == 50 && strings.HasPrefix(headers[0], "Bearer ") {
-		p = s.principals[sha256.Sum256([]byte(headers[0][7:]))]
+	if hasToken {
+		p = s.principals[tokenHash]
 	}
 	if p == nil {
+		allowed := s.unauth.allow(now, 1)
 		s.mu.Unlock()
+		if !allowed {
+			http.Error(w, "Try later", http.StatusTooManyRequests)
+			return
+		}
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if !p.requests.allow(s.now(), 1) {
+	if !p.requests.allow(now, 1) || !s.global.allow(now, 1) {
 		s.mu.Unlock()
 		http.Error(w, "Try later", http.StatusTooManyRequests)
 		return
@@ -285,6 +294,13 @@ func (s *Server) read(e *endpoint) {
 		typ, b, err := e.conn.Read(ctx)
 		cancel()
 		if err != nil || typ != websocket.MessageBinary || len(b) == 0 {
+			return
+		}
+		// Reject binary frames arriving before the tunnel is paired and Ready is sent;
+		// otherwise blocking on message.forwarded prevents EOF detection while waiting.
+		select {
+		case <-e.ready:
+		default:
 			return
 		}
 		total += int64(len(b))

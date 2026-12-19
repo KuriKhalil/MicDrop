@@ -465,3 +465,76 @@ func TestPairedTLSAcrossUntrustedRelay(t *testing.T) {
 		})
 	}
 }
+
+func TestUnauthenticatedFloodCannotStarveAuthenticatedRoutes(t *testing.T) {
+	c := testConfig()
+	other := testConfig().Routes[0]
+	other.ID = "other"
+	c.Routes = append(c.Routes, other)
+	_, h := testService(t, c, func(s *Server) { s.now = timeFixture })
+
+	saw401, saw429 := 0, 0
+	for range 200 {
+		resp := request(t, h, "/v1/ice", "invalid-token")
+		resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusUnauthorized:
+			saw401++
+		case http.StatusTooManyRequests:
+			saw429++
+		default:
+			t.Fatalf("unexpected unauthenticated status: %d", resp.StatusCode)
+		}
+	}
+	if saw401 == 0 || saw429 == 0 {
+		t.Fatalf("expected unauthenticated requests to return 401 then 429, got 401=%d 429=%d", saw401, saw429)
+	}
+	// Authenticated principals must still have full request budget.
+	resp := request(t, h, "/v1/ice", c.Routes[0].HostToken)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unauthenticated flood starved valid principal: status=%d", resp.StatusCode)
+	}
+	// Exhausting one principal's request limit must not exhaust global capacity for other routes.
+	for range RequestBurst + 50 {
+		r := request(t, h, "/v1/tunnel", c.Routes[0].ClientToken)
+		r.Body.Close()
+	}
+	resp2 := request(t, h, "/v1/ice", c.Routes[1].HostToken)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("rate-limited principal starved another route: status=%d", resp2.StatusCode)
+	}
+}
+
+func TestPreReadyBinaryFrameDetachesImmediatelyWithoutPoisoningQueue(t *testing.T) {
+	c := testConfig()
+	s, h := testService(t, c, func(s *Server) { s.waitTimeout = 10 * time.Second })
+
+	badHost := rawDial(t, h, c.Routes[0].HostToken)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := badHost.Write(ctx, websocket.MessageBinary, []byte("early-frame")); err != nil {
+		t.Fatal(err)
+	}
+	// Must close and release capacity immediately rather than stalling for waitTimeout.
+	closed(t, badHost)
+	awaitEmpty(t, s)
+
+	// A legitimate pair connecting immediately afterward must receive clean frames.
+	host := rawDial(t, h, c.Routes[0].HostToken)
+	client := rawDial(t, h, c.Routes[0].ClientToken)
+	ready(t, host)
+	ready(t, client)
+	payload := []byte("clean-tls-record")
+	if err := host.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		t.Fatal(err)
+	}
+	typ, got, err := client.Read(ctx)
+	if err != nil || typ != websocket.MessageBinary || !bytes.Equal(got, payload) {
+		t.Fatalf("expected clean payload, got typ=%v data=%q err=%v", typ, got, err)
+	}
+	client.CloseNow()
+	closed(t, host)
+	awaitEmpty(t, s)
+}
