@@ -66,7 +66,7 @@ class RemoteTunnelDraftTest {
     }
 
     @Test fun enqueueIncomingAppliesBackpressureAcrossMoreThanEightFrames() {
-        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "a".repeat(43), false), checkpoint = {})
+        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "A".repeat(43), false), checkpoint = {})
         val frameCount = 20
         val allEnqueued = AtomicBoolean(true)
         val producerDone = CountDownLatch(1)
@@ -101,7 +101,7 @@ class RemoteTunnelDraftTest {
     }
 
     @Test fun closeUnblocksFullIncomingQueue() {
-        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "a".repeat(43), false), checkpoint = {})
+        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "A".repeat(43), false), checkpoint = {})
         repeat(8) {
             assertTrue(tunnel.enqueueIncoming(ByteBuffer.wrap(byteArrayOf(it.toByte()))))
         }
