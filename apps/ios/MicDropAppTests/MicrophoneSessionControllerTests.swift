@@ -958,4 +958,23 @@ final class MicrophoneSessionControllerTests: XCTestCase {
         XCTAssertEqual(store.restoredOutputSelection(), OutputSelection())
         controller.stop()
     }
+
+    /// A live command requesting both outputEnabled and microphoneMuted when mute is unavailable (e.g. muted before
+    /// the phone enabled capture) must fail before mutating outputEnabled.
+    @MainActor
+    func testApplyPhoneLiveSettingsRejectsUnavailableMuteBeforeMutatingOutputEnabled() throws {
+        let made = Made()
+        let controller = try makeController(made)
+        let duplex = try connectMutedBeforeCapture(controller, made, mode: .duplex)
+        // Phone starts muted before capture was enabled in this session, so microphoneMuted is not advertised.
+        let binding = try Self.binding(made)
+        XCTAssertEqual(binding.current()?.outputEnabled, true)
+        XCTAssertNil(binding.current()?.microphoneMuted)
+        XCTAssertThrowsError(
+            try binding.apply(PhoneLiveSettings(outputEnabled: false, microphoneMuted: false)))
+        XCTAssertTrue(
+            controller.view.session.outputEnabled, "rejected multi-field command must not mutate outputEnabled")
+        XCTAssertTrue(duplex.outputEnabled.isEmpty)
+        controller.stop()
+    }
 }

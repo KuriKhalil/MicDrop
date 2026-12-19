@@ -333,6 +333,7 @@ final class AudioSessionArbiter: @unchecked Sendable {
     func withTemporaryInventoryCategory<T>(_ body: () throws -> T) throws -> T {
         guard !hasActivation, !owner.isHeld else { throw ConfigurationError.refused }
         return try queue.sync {
+            guard !hasActivation, !owner.isHeld else { throw ConfigurationError.refused }
             let previousCategory = AVAudioSession.Category(rawValue: session.category)
             let previousMode = AVAudioSession.Mode(rawValue: session.mode)
             let previousOptions = session.categoryOptions

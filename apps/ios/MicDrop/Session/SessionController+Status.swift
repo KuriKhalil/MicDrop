@@ -302,10 +302,12 @@ extension SessionController {
     }
 
     /// Loop wait after a report (`StreamReceiver.kt:766-771`): only when not closed and (held, or not a
-    /// microphone session, or the applied mute already equals the desired one); a pending microphone
-    /// change loops immediately.
+    /// microphone session, or the applied mute already equals the desired one without a dirty control retry);
+    /// a pending microphone change loops immediately.
     func waitAfterReport() throws {
-        let microphonePending = microphoneReturn && microphoneAppliedMuted.value != microphoneDesiredMuted.value
+        let microphonePending =
+            microphoneReturn
+            && (microphoneAppliedMuted.value != microphoneDesiredMuted.value || microphoneControlDirty)
         guard !isClosed, networkHeld || !microphonePending else { return }
         try waitForSignal(ms: loopWaitMs())
     }

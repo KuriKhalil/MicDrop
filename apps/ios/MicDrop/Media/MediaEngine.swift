@@ -594,7 +594,7 @@ final class MediaEngine: @unchecked Sendable {
         if !accepted { added.cancel() }
     }
 
-    /// Maps one monitor event (table): interruption began (except `.appWasSuspended`) / ended → `interrupted` +
+    /// Maps one monitor event (table): interruption began (focus-loss reasons only) / ended → `interrupted` +
     /// `audioInterruption`; route change → `routeChanges` (output set changed while the unit runs) +
     /// `audioRouteChanged`; media-services reset → `interrupted = false` + `mediaServicesReset()` in every mode (the
     /// session ends; no output/capture failure, no output recovery); play/record started/stopped → unit lifetime and
@@ -607,7 +607,7 @@ final class MediaEngine: @unchecked Sendable {
         stateLock.unlock()
         switch event {
         case .interruptionBegan(let reason):
-            guard reason != .appWasSuspended else { return }
+            guard reason.isFocusLoss else { return }
             setInterrupted(true)
             target?.audioInterruption(began: true, shouldResume: false)
         case .interruptionEnded(let shouldResume):

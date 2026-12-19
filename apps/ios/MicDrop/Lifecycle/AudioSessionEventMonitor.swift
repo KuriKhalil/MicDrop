@@ -275,9 +275,9 @@ final class AudioSessionEventMonitor: NSObject, RTCAudioSessionDelegate, @unchec
         return Subscription { [weak self] in self?.removeSink(id) }
     }
 
-    /// true between an interruption `.began` that is a focus loss or route disconnect (not `.appWasSuspended`) and the
-    /// next `.ended` or media-services reset. Read by the engine's `OutputPlayoutEngine.interrupted` and by local
-    /// tools.
+    /// true between an interruption `.began` that is a focus loss (not `.appWasSuspended` or `.routeDisconnected`,
+    /// which has no matching `.ended`) and the next `.ended` or media-services reset. Read by the engine's
+    /// `OutputPlayoutEngine.interrupted` and by local tools.
     var isInterrupted: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -293,7 +293,7 @@ final class AudioSessionEventMonitor: NSObject, RTCAudioSessionDelegate, @unchec
     func deliver(_ event: Event) {
         lock.lock()
         switch event {
-        case .interruptionBegan(let reason) where reason != .appWasSuspended:
+        case .interruptionBegan(let reason) where reason.isFocusLoss:
             interrupted = true
         case .interruptionEnded, .mediaServicesWereReset:
             interrupted = false

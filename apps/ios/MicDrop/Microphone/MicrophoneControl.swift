@@ -298,12 +298,13 @@ final class MicrophoneControl: @unchecked Sendable {
         if hooks.closed || hooks.networkHeld || recovery.pending() { return }
         try host.setHostMicrophoneGate(token: token, muted: muted, timeoutMs: nil)
         if hooks.closed || recovery.pending() { return }
+        var captureEnabled = false
         if !muted && !hooks.desiredMuted {
             guard verifiedInputAndOutput() else {
                 inputRouteLost()
                 return
             }
-            let captureEnabled: Bool = hooks.withAudioLock {
+            captureEnabled = hooks.withAudioLock {
                 if !hooks.closed && !hooks.networkHeld && !recovery.pending() && !hooks.desiredMuted {
                     capture.openSampleGate()
                     if verifiesHeadsetOutput { hooks.verifyOutputForHeadset() }
@@ -324,10 +325,17 @@ final class MicrophoneControl: @unchecked Sendable {
                 }
             }
         }
+        let desired = hooks.desiredMuted
+        if !muted && !captureEnabled {
+            hooks.controlDirty = true
+            hooks.onMicrophoneSelection(routing.currentSelection())
+            hooks.onMicrophoneState(desired, pending: true)
+            return
+        }
         hooks.appliedMuted = muted
         hooks.controlDirty = false
         hooks.onMicrophoneSelection(routing.currentSelection())
-        hooks.onMicrophoneState(hooks.desiredMuted, pending: hooks.desiredMuted != muted)
+        hooks.onMicrophoneState(desired, pending: desired != muted)
     }
 
     private func verifiedInputAndOutput() -> Bool {
@@ -425,7 +433,21 @@ final class MicrophoneControl: @unchecked Sendable {
             capture.pause()
             restorationRecording = false
         } else if !muted && !restorationRecording {
-            try capture.resume()
+            switch capture.inputInitialization {
+            case .pending, .notRequested:
+                return
+            case .failed:
+                hooks.fail(MicrophoneStatusText.Messages.microphoneInitFailed, .microphoneInit)
+                return
+            case .succeeded:
+                break
+            }
+            do {
+                try capture.resume()
+            } catch {
+                hooks.fail(MicrophoneStatusText.Messages.microphoneStartFailed, .microphoneStart)
+                return
+            }
             restorationRecording = true
         }
         func verified() -> Bool { (muted || probe.matches()) && (!duplex || outputWatch.matches()) }
