@@ -37,6 +37,7 @@
 #include <cstring>
 #include <future>
 #include <iomanip>
+#include <locale>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -547,6 +548,7 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
     std::lock_guard lock(ice_mutex);
     const auto& s = gathering_summary;
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     out << "{\"result\":\"" << gathering_result << "\",\"elapsed_ms\":" << gathering_elapsed_ms
         << ",\"relay_only\":" << (s.relay_only ? "true" : "false")
         << ",\"host_candidates\":" << s.host << ",\"reflexive_candidates\":" << s.reflexive
@@ -584,6 +586,7 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
       default: break;
     }
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     const bool bridge_failed = micdrop::MicrophoneReturn(source) && device->BridgeFailed();
     const auto bridge_error = device->BridgeError();
     const auto tls = tls_verification->Snapshot();

@@ -101,17 +101,44 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
   }
 }
 
+@interface MicDropAliveFlag : NSObject {
+ @private
+  atomic_int _invalidated;
+}
+- (BOOL)isInvalidated;
+- (void)markInvalidated;
+@end
+
+@implementation MicDropAliveFlag
+
+- (instancetype)init {
+  self = [super init];
+  if (self != nil) {
+    atomic_init(&_invalidated, 0);
+  }
+  return self;
+}
+
+- (BOOL)isInvalidated {
+  return atomic_load_explicit(&_invalidated, memory_order_acquire) != 0;
+}
+
+- (void)markInvalidated {
+  atomic_store_explicit(&_invalidated, 1, memory_order_release);
+}
+
+@end
+
 @interface MicDropAliveListener : NSObject {
  @private
   AudioObjectID _device;
   dispatch_queue_t _queue;
   AudioObjectPropertyListenerBlock _block;
-  atomic_int _invalidated;
+  MicDropAliveFlag* _flag;
   BOOL _registered;
 }
 - (instancetype)initWithDevice:(AudioObjectID)device;
 - (BOOL)isInvalidated;
-- (void)markInvalidated;
 - (void)stop;
 @end
 
@@ -123,7 +150,11 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
     return nil;
   }
   _device = device;
-  atomic_init(&_invalidated, 0);
+  _flag = [[MicDropAliveFlag alloc] init];
+  if (_flag == nil) {
+    MD_OBJC_RELEASE(self);
+    return nil;
+  }
   AudioObjectPropertyAddress addr = {
       kAudioDevicePropertyDeviceIsAlive,
       kAudioObjectPropertyScopeGlobal,
@@ -132,7 +163,10 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
   if (device != kAudioObjectUnknown && AudioObjectHasProperty(device, &addr)) {
     _queue = dispatch_queue_create("io.micdrop.alive", DISPATCH_QUEUE_SERIAL);
     if (_queue != NULL) {
-      MicDropAliveListener* __unsafe_unretained target = self;
+      // Capture only the standalone ref-counted flag (never self) so a late HAL
+      // callback snapshotted before AudioObjectRemovePropertyListenerBlock
+      // cannot UAF self or create a retain cycle under either MRC or ARC.
+      MicDropAliveFlag* flag = _flag;
       AudioObjectPropertyListenerBlock listenerBlock =
           ^(UInt32 inNumberAddresses, const AudioObjectPropertyAddress* inAddresses) {
             (void)inNumberAddresses;
@@ -146,7 +180,7 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
             };
             if (AudioObjectGetPropertyData(device, &queryAddr, 0, NULL, &size, &alive) != noErr ||
                 alive == 0) {
-              [target markInvalidated];
+              [flag markInvalidated];
             }
           };
       _block = [listenerBlock copy];
@@ -166,11 +200,7 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
 }
 
 - (BOOL)isInvalidated {
-  return atomic_load_explicit(&_invalidated, memory_order_acquire) != 0;
-}
-
-- (void)markInvalidated {
-  atomic_store_explicit(&_invalidated, 1, memory_order_release);
+  return [_flag isInvalidated];
 }
 
 - (void)stop {
@@ -181,7 +211,7 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
         kAudioObjectPropertyElementMain,
     };
     AudioObjectRemovePropertyListenerBlock(_device, &addr, _queue, _block);
-    // Synchronously drain any in-flight listener block before releasing self.
+    // Synchronously drain any already-queued listener block before releasing resources.
     dispatch_sync(_queue, ^{
     });
     _registered = NO;
@@ -200,6 +230,8 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
 
 - (void)dealloc {
   [self stop];
+  MD_OBJC_RELEASE(_flag);
+  _flag = nil;
 #if !__has_feature(objc_arc)
   [super dealloc];
 #endif

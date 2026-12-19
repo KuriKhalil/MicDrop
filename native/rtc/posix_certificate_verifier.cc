@@ -127,6 +127,7 @@ uint32_t VerifyServerChainMacOS(
     if (!anchors.ref) return kErrorOutOfMemory;
     for (const auto& root_der : *exclusive_roots) {
       if (root_der.empty() || root_der.size() > 1024 * 1024) return kErrorInvalidData;
+      if (!ParseDER(root_der.data(), root_der.size())) return kErrorInvalidData;
       CFGuard<CFDataRef> cf_root(
           CFDataCreate(kCFAllocatorDefault, root_der.data(), static_cast<CFIndex>(root_der.size())));
       if (!cf_root.ref) return kErrorOutOfMemory;
