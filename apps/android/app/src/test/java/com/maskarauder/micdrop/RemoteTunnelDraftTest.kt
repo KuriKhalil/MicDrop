@@ -1,5 +1,6 @@
 package com.maskarauder.micdrop
 
+import java.io.IOException
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -118,5 +119,23 @@ class RemoteTunnelDraftTest {
         blocked.join(2000)
         assertFalse("enqueueIncoming stayed blocked after close()", blocked.isAlive)
         assertFalse(result.get())
+    }
+
+    @Test fun interruptedIncomingDeliveryAbortsTunnelFailClosed() {
+        val tunnel = RemoteTunnel(RemoteConnection("https://relay.example.test", "A".repeat(43), false), checkpoint = {})
+        repeat(8) {
+            assertTrue(tunnel.enqueueIncoming(ByteBuffer.wrap(byteArrayOf(it.toByte()))))
+        }
+        val worker = Thread {
+            Thread.currentThread().interrupt()
+            tunnel.deliverIncomingBinary(ByteBuffer.wrap(byteArrayOf(9)))
+        }
+        worker.start()
+        worker.join(2000)
+        assertFalse("deliverIncomingBinary stayed blocked on interrupted thread", worker.isAlive)
+        val error = assertThrows(IOException::class.java) {
+            tunnel.read(ByteArray(16), 0, 16)
+        }
+        assertTrue(error.message?.contains("Invalid rendezvous stream") == true)
     }
 }

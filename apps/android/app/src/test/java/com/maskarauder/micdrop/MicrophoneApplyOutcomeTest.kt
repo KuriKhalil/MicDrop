@@ -43,4 +43,40 @@ class MicrophoneApplyOutcomeTest {
         assertFalse(outcome.desiredMuted)
         assertTrue(outcome.pending)
     }
+
+    @Test fun dirtyControlSkipsWaitEvenWhenAppliedMatchesDesired() {
+        // After a mid-flight Mute cancels an in-flight Unmute, appliedMuted and desiredMuted are both true,
+        // but controlDirty is true; the status loop must re-apply immediately rather than sleeping 2 seconds.
+        val outcome = resolveMicrophoneApplyOutcome(muted = false, desired = true, captureEnabled = false, previousApplied = true)
+        assertFalse(
+            shouldWaitForControlSignal(
+                closed = false,
+                networkHeld = false,
+                microphoneReturn = true,
+                appliedMuted = outcome.appliedMuted,
+                desiredMuted = outcome.desiredMuted,
+                controlDirty = outcome.controlDirty,
+            )
+        )
+        assertTrue(
+            shouldWaitForControlSignal(
+                closed = false,
+                networkHeld = false,
+                microphoneReturn = true,
+                appliedMuted = true,
+                desiredMuted = true,
+                controlDirty = false,
+            )
+        )
+        assertTrue(
+            shouldWaitForControlSignal(
+                closed = false,
+                networkHeld = true,
+                microphoneReturn = true,
+                appliedMuted = outcome.appliedMuted,
+                desiredMuted = outcome.desiredMuted,
+                controlDirty = outcome.controlDirty,
+            )
+        )
+    }
 }

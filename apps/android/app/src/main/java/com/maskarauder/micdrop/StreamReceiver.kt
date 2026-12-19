@@ -857,7 +857,14 @@ internal class StreamReceiver(
                 nextRouteReportAt = android.os.SystemClock.elapsedRealtime() + 2000
                 workerWait.await {
                     synchronized(controlSignal) {
-                        if (!closed.get() && (networkHeld.get() || !microphoneReturn || microphoneAppliedMuted == microphoneDesiredMuted.get()))
+                        if (shouldWaitForControlSignal(
+                                closed = closed.get(),
+                                networkHeld = networkHeld.get(),
+                                microphoneReturn = microphoneReturn,
+                                appliedMuted = microphoneAppliedMuted,
+                                desiredMuted = microphoneDesiredMuted.get(),
+                                controlDirty = microphoneControlDirty,
+                            ))
                             controlSignal.wait(if (networkHandoff.waiting()) 100 else if (networkHeld.get()) 500 else if (headsetRecovery.pending() || outputSwitchPending() || outputProbing()) 20 else 2000)
                     }
                 }

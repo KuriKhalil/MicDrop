@@ -98,7 +98,7 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
                 abort()
                 return
             }
-            enqueueIncoming(bytes)
+            deliverIncomingBinary(bytes)
         }
         override fun onClose(code: Int, reason: String, remote: Boolean) { stopped.set(true) }
         override fun onError(error: Exception) {
@@ -110,7 +110,6 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
                 else SignalingIoFailure(signalingIoProblem(error))
             stopped.set(true)
         }
-        private fun abort() { failed = IOException("Invalid rendezvous stream"); this@RemoteTunnel.close() }
     }.apply {
         isDaemon = true
         connectionLostTimeout = 0
@@ -165,6 +164,15 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
             }
             offset = end
             while (client.hasBufferedData()) { check(); Thread.sleep(5) }
+        }
+    }
+    private fun abort() {
+        if (failed == null) failed = IOException("Invalid rendezvous stream")
+        close()
+    }
+    internal fun deliverIncomingBinary(bytes: ByteBuffer) {
+        if (!enqueueIncoming(bytes) && !stopped.get() && !closing.get()) {
+            abort()
         }
     }
     internal fun enqueueIncoming(bytes: ByteBuffer): Boolean {

@@ -32,3 +32,15 @@ internal fun resolveMicrophoneApplyOutcome(
         pending = desired != muted,
     )
 }
+
+// Match applyMicrophoneControl()'s skip condition: only sleep on controlSignal
+// when appliedMuted matches desiredMuted AND no dirty control retry is pending.
+internal fun shouldWaitForControlSignal(
+    closed: Boolean,
+    networkHeld: Boolean,
+    microphoneReturn: Boolean,
+    appliedMuted: Boolean?,
+    desiredMuted: Boolean,
+    controlDirty: Boolean,
+): Boolean =
+    !closed && (networkHeld || !microphoneReturn || (appliedMuted == desiredMuted && !controlDirty))
