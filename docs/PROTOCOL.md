@@ -181,9 +181,12 @@ fixed state/route and actual sample rate/channels; mic sessions require it and
 playback sessions reject it. Numeric `sent_bytes_total`, `sent_packets` and
 `sent_payload_kbps` are allowed only in mic reports. Host status adds direction,
 gate, bridge failure, incoming RTP packets/bytes, rendered frames, buffer capacity
-and endpoint mix format. These include silence and do not measure consumer delivery
-or physical latency. Other deadlines, report bounds, Stop and revocation rules
-are unchanged.
+and endpoint mix format. `bridge_frames_submitted` counts frames written since
+the shared cable output opened. It includes silence and may include frames from
+before this phone joined. All phones using that output see the same running
+total. In contrast, `bridge_nonzero_frames_provided` counts this peer's nonzero
+frames before mixing. Neither counter measures consumer delivery or physical
+latency. Other deadlines, report bounds, Stop and revocation rules are unchanged.
 
 ## Legacy diagnostic LAN protocol, version 2
 
@@ -400,11 +403,18 @@ Pause/transient/permanent stop reasons. They finalize logs as `receiver_pause`,
 Android sends the legacy `user_stop` or `focus_loss` labels when this capability
 is below 2. Older hosts still work but may terminate sooner or reject duplicate diagnostics.
 
-Android starts a media foreground service from the visible Connect action. Home,
-rotation, task removal and screen lock leave it running; the activity only binds
-to its current state. A Media3 library session and media card expose Pause/Play
-and Stop. Pause mutes immediately and shows Play while ending the current stream;
-Play reconnects live after cleanup, using the same validated saved v2 link.
+Android starts a media foreground service from the visible Connect action.
+Only the pending attempt's own foreground notification update can start playback,
+and the service must have the media playback foreground type before requesting
+audio focus. Stop or a new attempt invalidates earlier callbacks. If background
+startup fails on either phone, open MicDrop and connect again. The failed
+attempt ends and leaves no paused session for media Play to resume.
+
+Home, rotation, task removal and screen lock leave the Android service running.
+The activity only binds to its current state. A Media3 library session and
+media card expose Pause/Play and Stop. Pause mutes immediately and shows Play
+while ending the current stream. Play reconnects live after cleanup, using the
+same validated saved v2 link.
 The media session survives manual pause, with foreground state released after
 a short cleanup grace period and no idle wake lock. Stop
 mutes locally first, sends authenticated `/stop` before disposing the native peer,
@@ -469,8 +479,11 @@ A fresh 32-byte session secret and fresh report sequence accompany every offer;
 old credentials cannot stop, answer, report to, or extend the next stream. Only
 `/offer` accepts the reusable credential. Request limits belong to the listener
 (per paired client SPKI on v3) and do not reset between streams. Offers are never
-automatically retried: a lost response may leave an accepted setup occupying the
-host (v2) or that phone's session slot (one of 4 on v3) for up to 45 seconds.
+automatically retried. After a lost response, an unanswered offer may occupy
+the host (v2) or one of four phone slots (v3) until the watchdog detects the
+expired setup window and cleanup finishes. The default window is 45 seconds.
+On v3 the original offer can request 10–120 seconds. HTTP 423 can also mean
+all four slots are in use, so it gives no fixed retry time.
 On host shutdown Windows releases native capture before draining active HTTP
 handlers for up to two seconds, allowing acknowledgments to flush.
 

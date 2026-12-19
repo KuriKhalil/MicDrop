@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Binder
@@ -31,7 +32,7 @@ class PlaybackService : MediaLibraryService() {
     private val sessionState = SessionLifecycle(lastView)
     private val observers = mutableSetOf<(SessionView) -> Unit>()
     private val lookups = mutableSetOf<SettableFuture<String>>()
-    private var playLookup: ListenableFuture<String>? = null
+    private val playLookup = PlaybackLookup()
     private var receiver: StreamReceiver? = null
     private lateinit var player: LiveMediaPlayer
     private lateinit var mediaSession: MediaLibrarySession
@@ -42,6 +43,9 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var noisyRegistered = false
     private var destroyed = false
+    private val promotion = PlaybackPromotion(sessionState,
+        pendingId = { if (destroyed) null else pending?.id },
+        inForeground = { foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK != 0 })
     private var link: String? = null
     private var fast = true
     private var outputEnabled = true
@@ -124,6 +128,7 @@ class PlaybackService : MediaLibraryService() {
         addSession(mediaSession)
         setListener(object : MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() {
+                if (destroyed || !promotion.shouldStopAfterDenial(receiver != null)) return
                 record("foreground_start_denied")
                 sessionState.token?.let { stopSession(it, StopReason.FAILURE) }
             }
@@ -147,21 +152,16 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void?> {
+        val callback = promotion.callback(startInForegroundRequired, start = {
+            val next = checkNotNull(pending)
+            pending = null; handler.removeCallbacks(startTimeout)
+            startTransport(next)
+        }, fail = { id ->
+            record("foreground_start_denied")
+            finish(id, PLAYBACK_START_DENIED, true)
+        })
         val updated = super.onUpdateNotificationAsync(session, startInForegroundRequired)
-        // Media3 completes this after promotion. Never request focus/start the
-        // audio module while still a background-only service (Android 15/17).
-        Futures.addCallback(updated, object : FutureCallback<Void?> {
-            override fun onSuccess(result: Void?) {
-                if (destroyed || !startInForegroundRequired) return
-                val next = pending ?: return
-                if (sessionState.token != next.id || sessionState.view.phase != SessionPhase.CONNECTING) return
-                pending = null; handler.removeCallbacks(startTimeout)
-                startTransport(next)
-            }
-            override fun onFailure(error: Throwable) {
-                if (!destroyed) pending?.let { finish(it.id, "Android could not start background playback. Open MicDrop and try Play.", true) }
-            }
-        }, mainExecutor)
+        if (callback != null) Futures.addCallback(updated, callback, mainExecutor)
         return updated
     }
 
@@ -348,21 +348,11 @@ class PlaybackService : MediaLibraryService() {
         val ticket = PausedPlayback.ticket(this) ?: run {
             stopSession(id, StopReason.FAILURE); return
         }
-        if (playLookup != null) return
-        val loading = loadSaved(ticket)
-        playLookup = loading
-        Futures.addCallback(loading, object : FutureCallback<String> {
-            override fun onSuccess(text: String?) {
-                if (playLookup === loading) playLookup = null
-                if (!destroyed && sessionState.token == id && sessionState.view.phase == SessionPhase.PAUSED && text != null)
-                    beginConnection(text, ticket.fast, null, false, true, resume = SessionResume.Reason.MANUAL)
-            }
-            override fun onFailure(error: Throwable) {
-                if (playLookup === loading) playLookup = null
-                if (error !is java.util.concurrent.CancellationException && !destroyed && sessionState.token == id && sessionState.view.phase == SessionPhase.PAUSED)
-                    stopSession(id, StopReason.FAILURE)
-            }
-        }, mainExecutor)
+        playLookup.start(mainExecutor, { loadSaved(ticket) }) { text ->
+            if (destroyed || sessionState.token != id || sessionState.view.phase != SessionPhase.PAUSED) return@start
+            if (text == null) stopSession(id, StopReason.FAILURE)
+            else beginConnection(text, ticket.fast, null, false, true, resume = SessionResume.Reason.MANUAL)
+        }
     }
 
     private fun focusChanged(change: Int) {
@@ -482,7 +472,7 @@ class PlaybackService : MediaLibraryService() {
     private val startTimeout = Runnable {
         pending?.let { finish(it.id, "Android did not make playback ready. Open MicDrop and try Reconnect.", true) }
     }
-    private fun cancelLookups() { playLookup = null; lookups.toList().forEach { it.cancel(false) } }
+    private fun cancelLookups() { playLookup.clear(); lookups.toList().forEach { it.cancel(false) } }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             expireInterruptionIfNeeded()

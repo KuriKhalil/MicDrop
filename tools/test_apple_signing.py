@@ -826,6 +826,36 @@ class AppleSigningTests(unittest.TestCase):
                 signing.upload_testflight(ipa_file)
         self.assertEqual(list(self.runner_temp.iterdir()), [])
 
+    def test_ephemeral_keychain_setup_failure_restores_search_list_and_deletes_keychain(self):
+        work_dir = self.base / "kc-fail"
+        work_dir.mkdir()
+        cleanup_calls = []
+
+        def fake_run_tool(cmd, *, redact=(), timeout=600, check=True, env=None):
+            if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n', stderr="")
+            if cmd[:2] == ["security", "import"]:
+                raise RuntimeError("wrong p12 password")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        def fake_subproc_run(cmd, **kwargs):
+            cleanup_calls.append([str(c) for c in cmd])
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with patch.object(signing, "run_tool", side_effect=fake_run_tool), \
+                patch.object(signing.subprocess, "run", side_effect=fake_subproc_run):
+            with self.assertRaisesRegex(RuntimeError, "wrong p12 password"):
+                signing._create_ephemeral_keychain(work_dir, b"p12-bytes", "bad-pw")
+
+        self.assertFalse((work_dir / "signing-cert.p12").exists())
+        self.assertEqual(
+            cleanup_calls,
+            [
+                ["security", "list-keychains", "-d", "user", "-s", "/Users/runner/Library/Keychains/login.keychain-db"],
+                ["security", "delete-keychain", str(work_dir / "micdrop-signing.keychain-db")],
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

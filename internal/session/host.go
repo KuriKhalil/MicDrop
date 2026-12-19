@@ -85,6 +85,7 @@ type Host struct {
 	unauthLimits      *requestLimits
 	now               func() time.Time
 	cancelledOffers   map[offerAttempt]time.Time
+	checks            sync.WaitGroup
 }
 
 type PairedAuthority interface {
@@ -302,6 +303,7 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 	current.resources = resources
 	closed := h.closed
 	cancelled := current.cancelled
+	expired := !h.now().Before(h.expires)
 	audio := h.hostAudio[client]
 	if err == nil && resources.Peer != nil {
 		current.server = New(resources.Peer, h.invitation, h.now(), WithDiagnostics(resources.Log))
@@ -313,6 +315,14 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 		current.server.hostMuted = audio.Muted
 		current.server.hostDeafened = audio.Deafened
 		current.server.hostAudioGen = h.hostAudioGen[client]
+		switch {
+		case closed != "":
+			current.server.stop(closed)
+		case cancelled:
+			current.server.stop("offer_cancelled")
+		case expired:
+			current.server.stop("invitation_expired")
+		}
 	}
 	s := current.server
 	h.mu.Unlock()
@@ -324,6 +334,11 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 	if cancelled {
 		h.finish(current, "offer_cancelled")
 		http.Error(w, "Connection attempt cancelled", 410)
+		return
+	}
+	if expired {
+		h.finish(current, "invitation_expired")
+		http.Error(w, "Connection link expired", 410)
 		return
 	}
 	if s == nil {
@@ -351,6 +366,12 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 	}
 	s.serve(w, r)
 	if reason := s.EndReason(); reason != "" {
+		h.finish(current, reason)
+	} else if !s.claimedSession() {
+		reason := "offer_failed"
+		if !h.now().Before(h.expires) {
+			reason = "invitation_expired"
+		}
 		h.finish(current, reason)
 	}
 }
@@ -476,11 +497,18 @@ func (h *Host) CheckAll() ([]SessionStatus, error) {
 		return nil, errors.New("connection link expired; restart the host for a new link")
 	}
 	h.mu.Lock()
-	sessions := h.snapshotReadyLocked()
-	h.mu.Unlock()
-	if len(sessions) == 0 {
+	if h.closed != "" {
+		h.mu.Unlock()
 		return nil, nil
 	}
+	sessions := h.snapshotReadyLocked()
+	if len(sessions) == 0 {
+		h.mu.Unlock()
+		return nil, nil
+	}
+	h.checks.Add(1)
+	h.mu.Unlock()
+	defer h.checks.Done()
 	slots := make([]*SessionStatus, len(sessions))
 	var wg sync.WaitGroup
 	for i, current := range sessions {
@@ -495,8 +523,10 @@ func (h *Host) CheckAll() ([]SessionStatus, error) {
 			if status != nil {
 				cur.resources.Log.Host(*status)
 			}
-			if state := cur.resources.Log.State(); (state == "full" || state == "unavailable") && cur.resources.LogWarning != nil {
-				cur.warn.Do(cur.resources.LogWarning)
+			if err == nil && cur.resources.LogWarning != nil {
+				if state := cur.resources.Log.State(); state == "full" || state == "unavailable" {
+					cur.warn.Do(cur.resources.LogWarning)
+				}
 			}
 			if err != nil {
 				h.finish(cur, cur.server.EndReason())
@@ -543,6 +573,7 @@ func (h *Host) Close(reason string) {
 	if h.closed == "" {
 		h.closed = reason
 	}
+	closedReason := h.closed
 	pending := make([]*managedSession, 0, len(h.active))
 	var ready []*managedSession
 	for _, current := range h.active {
@@ -556,10 +587,11 @@ func (h *Host) Close(reason string) {
 	}
 	h.mu.Unlock()
 	for _, current := range ready {
-		h.finish(current, reason)
+		h.finish(current, closedReason)
 	}
 	// An in-progress factory observes closed and performs cleanup itself.
 	for _, current := range pending {
 		<-current.done
 	}
+	h.checks.Wait()
 }
