@@ -198,17 +198,21 @@ def _create_ephemeral_keychain(work_dir, p12_bytes, p12_password):
     redact = (kc_password, p12_password)
 
     previous_keychains = _list_user_keychains()
+    keychain_created = False
+    search_list_updated = False
     try:
         p12_path.write_bytes(p12_bytes)
         p12_path.chmod(0o600)
 
         run_tool(["security", "create-keychain", "-p", kc_password, kc_path], redact=redact)
+        keychain_created = True
         run_tool(["security", "set-keychain-settings", "-lut", "21600", kc_path], redact=redact)
         run_tool(["security", "unlock-keychain", "-p", kc_password, kc_path], redact=redact)
         run_tool(
             ["security", "list-keychains", "-d", "user", "-s", kc_path, *previous_keychains],
             redact=redact,
         )
+        search_list_updated = True
         run_tool(
             [
                 "security",
@@ -240,6 +244,20 @@ def _create_ephemeral_keychain(work_dir, p12_bytes, p12_password):
             ],
             redact=redact,
         )
+    except Exception:
+        if search_list_updated and previous_keychains:
+            subprocess.run(
+                ["security", "list-keychains", "-d", "user", "-s", *previous_keychains],
+                capture_output=True,
+                text=True,
+            )
+        if keychain_created:
+            subprocess.run(
+                ["security", "delete-keychain", str(kc_path)],
+                capture_output=True,
+                text=True,
+            )
+        raise
     finally:
         p12_path.unlink(missing_ok=True)
 
