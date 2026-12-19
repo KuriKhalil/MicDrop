@@ -115,7 +115,7 @@ public struct SessionLifecycle: Equatable, Sendable {
     /// pause can only disarm (manual) or clear a pending `focusReturned` (automatic). INTERRUPTED with a
     /// manual pause goes directly to PAUSED (no worker is running). PAUSED is not busy, so it is rejected.
     @discardableResult
-    public mutating func pause(_ id: String, automatic: Bool) -> Bool {
+    public mutating func pause(_ id: String, automatic: Bool, duplex: Bool = false) -> Bool {
         guard token == id, view.busy, view.phase != .stopping else { return false }
         playAfterPause = false
         if view.phase != .pausing && view.phase != .interrupted {
@@ -132,7 +132,11 @@ public struct SessionLifecycle: Equatable, Sendable {
         } else {
             view.phase = .pausing
         }
-        view.message = resumeOnFocus ? Messages.automaticPause : Messages.paused
+        // Permanent loss after teardown has no further finish callback to correct the hint.
+        view.message =
+            duplex
+            ? Messages.duplexPaused(automatic: resumeOnFocus)
+            : (resumeOnFocus ? Messages.automaticPause : Messages.paused)
         return true
     }
 
@@ -206,8 +210,9 @@ extension SessionLifecycle {
             "The connection link is unavailable or expired. Paste a current link from the desktop app."
         /// `startTransport` failure and generic activation failure (`PlaybackService.kt:258`).
         public static let playbackStartFailed = "Playback could not start. Open MicDrop and check the pairing link."
-        /// Background start denied (`PlaybackService.kt:140`).
-        public static let backgroundStartDenied = "iOS could not start background playback. Open MicDrop and try Play."
+        /// A failed start ends the session and removes media Play (`PlaybackPromotion.kt`).
+        public static let backgroundStartDenied =
+            "iOS could not start background playback. Open MicDrop and connect again."
         /// 10 s start timeout (`PlaybackService.kt:410`).
         public static let startTimeout = "iOS did not make playback ready. Open MicDrop and try Reconnect."
         /// Audio session busy (`strings.xml:89` `focus_denied`).
