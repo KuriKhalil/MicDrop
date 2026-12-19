@@ -472,13 +472,17 @@ final class MicrophoneSessionController {
         guard let live = phoneLiveSettings(id), requested.output == nil else {
             throw PhoneControlAdapter.ApplyFailure("live session unavailable")
         }
+        if requested.outputEnabled != nil, live.outputEnabled == nil {
+            throw PhoneControlAdapter.ApplyFailure("output unavailable")
+        }
+        if requested.microphoneMuted != nil, live.microphoneMuted == nil {
+            throw PhoneControlAdapter.ApplyFailure("mute unavailable")
+        }
         if let enabled = requested.outputEnabled {
-            guard live.outputEnabled != nil else { throw PhoneControlAdapter.ApplyFailure("output unavailable") }
             setOutputEnabled(enabled, saves: false)
             guard outputEnabled == enabled else { throw PhoneControlAdapter.ApplyFailure("output unchanged") }
         }
         if let value = requested.microphoneMuted {
-            guard live.microphoneMuted != nil else { throw PhoneControlAdapter.ApplyFailure("mute unavailable") }
             setMuted(value, saves: value)
             guard muted == value else { throw PhoneControlAdapter.ApplyFailure("mute unchanged") }
         }

@@ -92,4 +92,61 @@ final class MicrophoneControlTests: XCTestCase {
         XCTAssertEqual(host.timeouts, [nil, 1_500], "restoration keeps clamp(remaining, 1, 2000)")
         XCTAssertTrue(hooks.failures.isEmpty)
     }
+
+    private final class FailingEngine: MicrophoneCapture.Engine {
+        var startResult: Int = 0
+        func setMicrophoneSampleGate(open: Bool) {}
+        func setCaptureRunning(_ running: Bool) -> Int { running ? startResult : 0 }
+    }
+
+    func testRestoreHeadsetWaitsForInputInitAndReportsInitOrStartFailure() throws {
+        defer { MicrophoneCapture.setApplicationInputMuted(false) }
+        let selection = try XCTUnwrap(MicrophoneSelection(port: Self.usb))
+
+        func makeControl(
+            input: MicrophoneCapture.InputInitialization, engine: FailingEngine
+        ) -> (MicrophoneControl, Hooks, MicrophoneRouting) {
+            let session = Session()
+            let routing = MicrophoneRouting(
+                selection: selection, session: session, calls: Calls(), clock: SystemMonotonicClock(),
+                lost: {}, monitor: nil)
+            let capture = MicrophoneCapture(input: input)
+            capture.attach(engine)
+            let recovery = HeadsetRecovery()
+            let hooks = Hooks()
+            hooks.desiredMuted = false
+            hooks.appliedMuted = false
+            let control = MicrophoneControl(
+                mode: .microphone, selection: selection, routing: routing,
+                capture: capture, recovery: recovery, host: Host(), hooks: hooks)
+            XCTAssertTrue(recovery.request(nowMs: 1_000))
+            return (control, hooks, routing)
+        }
+
+        // Pending/notRequested input init waits for the next recovery step without throwing or failing.
+        let pendingInput = MicrophoneCapture.InputInitialization()
+        let (pendingControl, pendingHooks, pendingRouting) = makeControl(
+            input: pendingInput, engine: FailingEngine())
+        defer { try? pendingRouting.close() }
+        try pendingControl.restoreHeadset(token: "test-token")
+        XCTAssertTrue(pendingHooks.failures.isEmpty)
+
+        // Failed input init reports .microphoneInit instead of throwing an unhandled CaptureError.
+        let failedInput = MicrophoneCapture.InputInitialization()
+        failedInput.complete(NSError(domain: "test", code: 1))
+        let (failedControl, failedHooks, failedRouting) = makeControl(input: failedInput, engine: FailingEngine())
+        defer { try? failedRouting.close() }
+        try failedControl.restoreHeadset(token: "test-token")
+        XCTAssertEqual(failedHooks.failures, [.microphoneInit])
+
+        // resume() start failure reports .microphoneStart instead of throwing an unhandled CaptureError.
+        let readyInput = MicrophoneCapture.InputInitialization()
+        readyInput.complete(nil)
+        let engine = FailingEngine()
+        engine.startResult = -1
+        let (startFailControl, startFailHooks, startFailRouting) = makeControl(input: readyInput, engine: engine)
+        defer { try? startFailRouting.close() }
+        try startFailControl.restoreHeadset(token: "test-token")
+        XCTAssertEqual(startFailHooks.failures, [.microphoneStart])
+    }
 }
