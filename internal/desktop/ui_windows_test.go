@@ -321,6 +321,22 @@ func TestWindowsDesktopControls(t *testing.T) {
 	if !checked(child(idPhoneFieldBool)) || !themeEnabled(child(idPhoneSettingsApply)) {
 		t.Fatal("Reload did not recover from a concurrent phone edit")
 	}
+	// Apply a change and emit phone_settings_error: the specific error must surface instead of being masked by generic stale text.
+	check(child(idPhoneFieldBool), false)
+	send(hwnd, 0x111, uintptr(idPhoneSettingsApply), 0)
+	select {
+	case <-phoneEdits:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second device setting did not reach the host")
+	}
+	emit(Event{Kind: "phone_settings_error", Session: 1, PhoneKey: phoneKey, Message: "Phone rejected that change."})
+	wait(func() bool {
+		return strings.Contains(textAt(child(idPhoneSettingsStatus)), "Phone rejected that change.") && !themeEnabled(child(idPhoneSettingsApply))
+	})
+	send(hwnd, 0x111, uintptr(idPhoneSettingsReload), 0)
+	if !themeEnabled(child(idPhoneSettingsApply)) {
+		t.Fatal("Reload did not recover after phone_settings_error")
+	}
 	phoneSettings = phonecontrol.CloneSnapshot(phoneSettings)
 	phoneSettings.Enabled = false
 	phoneSettings.Revision = strings.Repeat("e", 64)
@@ -875,4 +891,24 @@ func TestWindowsSendPointerAndTextPreserveGCLifetime(t *testing.T) {
 		}
 	}
 	runtime.KeepAlive(sink)
+}
+
+func TestStartupCommandMatchesQuotedAndUnquoted(t *testing.T) {
+	noSpaces := `C:\Users\alice\AppData\Local\Programs\MicDrop\MicDrop.exe`
+	if !startupCommandMatches(`"`+noSpaces+`" desktop --background`, noSpaces) {
+		t.Fatal("quoted installer Run value without spaces did not match startupCommandMatches")
+	}
+	if !startupCommandMatches(noSpaces+` desktop --background`, noSpaces) {
+		t.Fatal("unquoted EscapeArg Run value without spaces did not match startupCommandMatches")
+	}
+	if !startupCommandMatches(`"`+strings.ToLower(noSpaces)+`" desktop --background`, noSpaces) {
+		t.Fatal("case-variant Windows path did not match startupCommandMatches")
+	}
+	withSpaces := `C:\Users\Alice Smith\AppData\Local\Programs\MicDrop\MicDrop.exe`
+	if !startupCommandMatches(`"`+withSpaces+`" desktop --background`, withSpaces) {
+		t.Fatal("quoted path with spaces did not match startupCommandMatches")
+	}
+	if startupCommandMatches(`"C:\Other\MicDrop.exe" desktop --background`, noSpaces) {
+		t.Fatal("unrelated executable path falsely matched startupCommandMatches")
+	}
 }

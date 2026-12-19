@@ -328,3 +328,94 @@ func TestSetupEndedStopsWaitingWhenMicDropExits(t *testing.T) {
 		t.Fatal("setupEnded kept waiting for setup")
 	}
 }
+
+func TestVerifyLockedFileDigestAndHandleBoundAuthenticode(t *testing.T) {
+	// Verify post-lock digest check catches size and content tampering.
+	dir := t.TempDir()
+	target := filepath.Join(dir, "installer.exe")
+	payload := []byte("verified-installer-payload-bytes")
+	if err := os.WriteFile(target, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	goodSHA := hex.EncodeToString(sum[:])
+
+	h, err := lockFileReadOnly(target)
+	if err != nil {
+		t.Fatalf("lockFileReadOnly: %v", err)
+	}
+	defer windows.CloseHandle(h)
+
+	if err := verifyLockedFileDigest(h, int64(len(payload)), goodSHA); err != nil {
+		t.Fatalf("verifyLockedFileDigest valid: %v", err)
+	}
+	if err := verifyLockedFileDigest(h, int64(len(payload))-1, goodSHA); err == nil {
+		t.Fatal("verifyLockedFileDigest accepted oversized file")
+	}
+	if err := verifyLockedFileDigest(h, int64(len(payload))+1, goodSHA); err == nil {
+		t.Fatal("verifyLockedFileDigest accepted undersized file")
+	}
+	badSHA := strings.Repeat("0", 64)
+	if err := verifyLockedFileDigest(h, int64(len(payload)), badSHA); err == nil {
+		t.Fatal("verifyLockedFileDigest accepted mismatched SHA-256")
+	}
+
+	// lockFileReadOnly must reject directories even when opened with FILE_FLAG_OPEN_REPARSE_POINT.
+	if dh, err := lockFileReadOnly(dir); err == nil {
+		_ = windows.CloseHandle(dh)
+		t.Fatal("lockFileReadOnly accepted a directory")
+	}
+
+	// Handle-bound WinVerifyTrustEx must verify an embedded-signed executable
+	// through the already-locked handle.
+	signed := embeddedSignedExecutable(t)
+	want, err := peSignerSubject(signed)
+	if err != nil {
+		t.Fatalf("peSignerSubject(%s): %v", signed, err)
+	}
+	signedHandle, err := lockFileReadOnly(signed)
+	if err != nil {
+		t.Fatalf("lockFileReadOnly(%s): %v", signed, err)
+	}
+	defer windows.CloseHandle(signedHandle)
+
+	raw, err := os.ReadFile(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedSum := sha256.Sum256(raw)
+	if err := verifyLockedFileDigest(signedHandle, int64(len(raw)), hex.EncodeToString(signedSum[:])); err != nil {
+		t.Fatalf("verifyLockedFileDigest(%s): %v", signed, err)
+	}
+	got, err := verifyAuthenticodeHandle(signed, signedHandle, false)
+	if err != nil {
+		t.Fatalf("verifyAuthenticodeHandle(%s): %v", signed, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("verifyAuthenticodeHandle(%s) returned unexpected signer subject", signed)
+	}
+}
+
+func TestDownloadAndVerifyInstallerRejectsReparsePointStateDir(t *testing.T) {
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	if err := os.MkdirAll(realDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(root, "state-junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, realDir).CombinedOutput(); err != nil {
+		t.Skipf("could not create junction for reparse test: %v (%s)", err, string(out))
+	}
+	client := &Client{StateDir: junction, allowLocalHTTP: true}
+	rel := Release{
+		Version:     "0.2.0",
+		PageURL:     ReleasePageBaseURL + "0.2.0",
+		AssetName:   "MicDrop-0.2.0-windows-x64-setup.exe",
+		AssetURL:    "http://127.0.0.1:1/MicDrop-0.2.0-windows-x64-setup.exe",
+		AssetBytes:  16,
+		AssetSHA256: strings.Repeat("a", 64),
+	}
+	if _, err := client.DownloadAndVerifyInstaller(context.Background(), rel, nil); err == nil || !strings.Contains(err.Error(), "reparse") {
+		t.Fatalf("expected reparse-point rejection for StateDir junction, got %v", err)
+	}
+}

@@ -109,9 +109,20 @@ func hasCodeSigningEKU(cert *x509.Certificate) bool {
 // DER-encoded Subject Distinguished Name. When checkRevocation is true, whole-chain
 // online revocation checks are enforced; when false, verification stays offline.
 func verifyAuthenticode(path string, checkRevocation bool) ([]byte, error) {
+	return verifyAuthenticodeHandle(path, 0, checkRevocation)
+}
+
+// verifyAuthenticodeHandle binds WinVerifyTrustEx to an already-opened handle
+// when handle is non-zero, avoiding path-reopen TOCTOU races.
+func verifyAuthenticodeHandle(path string, handle windows.Handle, checkRevocation bool) ([]byte, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
+	}
+	if handle != 0 && handle != windows.InvalidHandle {
+		if _, err := windows.Seek(handle, 0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("could not rewind installer handle: %w", err)
+		}
 	}
 	pathPtr, err := windows.UTF16PtrFromString(abs)
 	if err != nil {
@@ -120,6 +131,7 @@ func verifyAuthenticode(path string, checkRevocation bool) ([]byte, error) {
 	fileInfo := windows.WinTrustFileInfo{
 		Size:     uint32(unsafe.Sizeof(windows.WinTrustFileInfo{})),
 		FilePath: pathPtr,
+		File:     handle,
 	}
 	actionID := winTrustActionGenericVerifyV2
 	revocationChecks := uint32(windows.WTD_REVOKE_NONE)
@@ -200,14 +212,11 @@ func isReparsePoint(path string) (bool, error) {
 	return attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0, nil
 }
 
-// lockFileReadOnly opens path with FILE_SHARE_READ only so no concurrent writer
-// or deleter can swap the verified installer binary between signature check and
-// CreateProcessW.
+// lockFileReadOnly opens path with FILE_SHARE_READ only and
+// FILE_FLAG_OPEN_REPARSE_POINT so no concurrent writer, deleter, or reparse
+// point swap can substitute the verified installer binary between signature
+// check and CreateProcessW.
 func lockFileReadOnly(path string) (windows.Handle, error) {
-	reparse, err := isReparsePoint(path)
-	if err != nil || reparse {
-		return windows.InvalidHandle, errors.New("installer path is unavailable or uses a reparse point")
-	}
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return windows.InvalidHandle, err
@@ -218,13 +227,61 @@ func lockFileReadOnly(path string) (windows.Handle, error) {
 		windows.FILE_SHARE_READ,
 		nil,
 		windows.OPEN_EXISTING,
-		windows.FILE_ATTRIBUTE_NORMAL,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT,
 		0,
 	)
 	if err != nil {
 		return windows.InvalidHandle, err
 	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		_ = windows.CloseHandle(h)
+		return windows.InvalidHandle, err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
+		_ = windows.CloseHandle(h)
+		return windows.InvalidHandle, errors.New("installer path is a directory or reparse point")
+	}
 	return h, nil
+}
+
+// verifyLockedFileDigest re-verifies the exact byte length and SHA-256 digest
+// directly from the locked read-only file handle before Authenticode check and
+// launch, closing any rename/swap window after download finalization.
+func verifyLockedFileDigest(handle windows.Handle, expectedBytes int64, expectedSHA256 string) error {
+	if expectedBytes <= 0 || expectedBytes > MaxAssetBytes || !sha256Pattern.MatchString(expectedSHA256) {
+		return errors.New("invalid expected installer digest")
+	}
+	if _, err := windows.Seek(handle, 0, io.SeekStart); err != nil {
+		return err
+	}
+	hasher := sha256.New()
+	buf := make([]byte, 32*1024)
+	var total int64
+	for {
+		var n uint32
+		if err := windows.ReadFile(handle, buf, &n, nil); err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+		total += int64(n)
+		if total > expectedBytes {
+			return errors.New("locked installer size exceeds manifest")
+		}
+		_, _ = hasher.Write(buf[:n])
+	}
+	if _, err := windows.Seek(handle, 0, io.SeekStart); err != nil {
+		return err
+	}
+	if total != expectedBytes {
+		return errors.New("locked installer size does not match manifest")
+	}
+	if hex.EncodeToString(hasher.Sum(nil)) != expectedSHA256 {
+		return errors.New("locked installer checksum does not match manifest")
+	}
+	return nil
 }
 
 // DownloadAndVerifyInstaller downloads rel's Windows setup executable into a
@@ -247,6 +304,17 @@ func (c *Client) DownloadAndVerifyInstaller(ctx context.Context, rel Release, pr
 		return "", errors.New("update staging directory is unavailable")
 	}
 
+	if _, err := os.Lstat(c.StateDir); err == nil {
+		if reparse, err := isReparsePoint(c.StateDir); err != nil || reparse {
+			return "", errors.New("update staging folder is invalid or uses a reparse point")
+		}
+	}
+	if err := os.MkdirAll(c.StateDir, 0700); err != nil {
+		return "", errors.New("could not prepare update folder")
+	}
+	if reparse, err := isReparsePoint(c.StateDir); err != nil || reparse {
+		return "", errors.New("update staging folder is invalid or uses a reparse point")
+	}
 	updatesDir := filepath.Join(c.StateDir, "updates")
 	if err := os.MkdirAll(updatesDir, 0700); err != nil {
 		return "", errors.New("could not prepare update folder")
@@ -350,7 +418,12 @@ func (c *Client) DownloadAndInstall(ctx context.Context, rel Release, resumeHost
 	}
 	defer releaseLock()
 
-	installerSubject, err := verifyAuthenticode(installerPath, true)
+	if err := verifyLockedFileDigest(lockHandle, rel.AssetBytes, rel.AssetSHA256); err != nil {
+		releaseLock()
+		_ = os.Remove(installerPath)
+		return errors.New("downloaded installer changed before verification")
+	}
+	installerSubject, err := verifyAuthenticodeHandle(installerPath, lockHandle, true)
 	if err != nil {
 		releaseLock()
 		_ = os.Remove(installerPath)

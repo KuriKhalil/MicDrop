@@ -2,6 +2,7 @@
 """Unit tests for Android debug/release signing, AAB verification, and Google Play upload."""
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -431,6 +432,35 @@ class AndroidSigningTest(unittest.TestCase):
             )
         self.assertEqual(version_code, 5)
         self.assertEqual([c[0] for c in calls], ["POST", "POST", "POST", "PUT", "POST"])
+
+    def test_jar_signer_sha256_rejects_multiple_signers(self):
+        cert_pem = (
+            "-----BEGIN CERTIFICATE-----\n"
+            + base64.b64encode(b"fake-cert-der").decode("ascii")
+            + "\n-----END CERTIFICATE-----\n"
+        )
+        multi_signer_output = f"Signer #1:\n{cert_pem}\nSigner #2:\n{cert_pem}".encode("utf-8")
+
+        def fake_command(args):
+            if args[0] == "jarsigner":
+                return b"jar verified.\n"
+            if args[0] == "keytool":
+                return multi_signer_output
+            raise AssertionError(f"unexpected command: {args}")
+
+        with mock.patch.object(android_signing, "command", side_effect=fake_command):
+            with self.assertRaisesRegex(RuntimeError, "exactly one signer"):
+                android_signing._jar_signer_sha256(self.root / "dual.aab")
+
+        single_signer_chain = f"Signer #1:\n{cert_pem}\nCertificate #2:\n{cert_pem}".encode("utf-8")
+        def fake_chain_command(args):
+            if args[0] == "jarsigner":
+                return b"jar verified.\n"
+            return single_signer_chain
+
+        with mock.patch.object(android_signing, "command", side_effect=fake_chain_command):
+            digest = android_signing._jar_signer_sha256(self.root / "chain.aab")
+            self.assertEqual(digest, hashlib.sha256(b"fake-cert-der").hexdigest())
 
 
 if __name__ == "__main__":

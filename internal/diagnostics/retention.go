@@ -38,14 +38,18 @@ func logIsOpen(path string) bool {
 
 // Retention has one worker and coalesces requests. Directory scans/deletes never
 // run on the audio thread or inside a session/control callback.
-type Retention struct{ requests chan struct{} }
+type Retention struct {
+	requests chan struct{}
+	done     chan struct{}
+}
 
 func NewRetention(ctx context.Context, directory string, keep int, warn func(error)) *Retention {
 	if keep <= 0 {
 		return nil
 	}
-	r := &Retention{requests: make(chan struct{}, 1)}
+	r := &Retention{requests: make(chan struct{}, 1), done: make(chan struct{})}
 	go func() {
+		defer close(r.done)
 		warned := false
 		for {
 			select {
@@ -71,6 +75,13 @@ func (r *Retention) Request() {
 		case r.requests <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// Wait blocks until the background retention worker has exited after ctx cancellation.
+func (r *Retention) Wait() {
+	if r != nil {
+		<-r.done
 	}
 }
 
