@@ -158,11 +158,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if p, ok := s.peer.(rtc.TricklePeer); ok && s.version == 3 && r.Header.Get("X-MicDrop-Trickle-ICE") == "1" {
 			offer, err = p.TrickleOffer()
 			if err == nil {
+				relayOnly := s.forceRelay()
 				if cp, ok := p.(rtc.ContinuousPeer); ok && cp.ContinuousICE() && r.Header.Get(rtc.ContinuousHeader) == "1" {
-					s.continuous = &rtc.ContinuousICE{RelayOnly: cp.ForceRelay()}
+					s.continuous = &rtc.ContinuousICE{RelayOnly: relayOnly}
 					err = s.continuous.Observe(offer)
 				} else {
-					s.trickle = &rtc.ICEExchange{}
+					s.trickle = &rtc.ICEExchange{RelayOnly: relayOnly}
 					err = s.trickle.Observe(offer, false)
 				}
 			}
@@ -265,15 +266,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s.trickle != nil {
-			sections, _, err := rtc.ParseICE(request.SDP)
-			if err != nil {
+			if err := s.trickle.SetRemote(request.SDP); err != nil {
 				http.Error(w, "Invalid ICE answer", 400)
 				return
 			}
-			s.trickle.RemoteSections = sections
-		}
-		if s.continuous != nil {
+		} else if s.continuous != nil {
 			if err := s.continuous.SetRemote(request.SDP); err != nil {
+				http.Error(w, "Invalid ICE answer", 400)
+				return
+			}
+		} else if s.forceRelay() {
+			if err := (&rtc.ICEExchange{RelayOnly: true}).SetRemote(request.SDP); err != nil {
 				http.Error(w, "Invalid ICE answer", 400)
 				return
 			}
@@ -647,6 +650,13 @@ func (s *Server) checkMedia(status rtc.Status) error {
 		s.disconnectedAt = s.now()
 	}
 	return nil
+}
+
+func (s *Server) forceRelay() bool {
+	if p, ok := s.peer.(interface{ ForceRelay() bool }); ok {
+		return p.ForceRelay()
+	}
+	return false
 }
 
 // end preserves a receiver/watchdog reason already recorded before host shutdown.
