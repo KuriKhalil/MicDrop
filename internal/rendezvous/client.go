@@ -17,6 +17,10 @@ import (
 // The context bounds its lifetime; a deadline failure closes the whole stream.
 // client=nil uses normal system trust. Tests may supply their own trusted CA.
 func Dial(ctx context.Context, baseURL, token string, client *http.Client) (net.Conn, error) {
+	return dial(ctx, ctx, baseURL, token, client)
+}
+
+func dial(dialCtx, connCtx context.Context, baseURL, token string, client *http.Client) (net.Conn, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !validToken(token) {
 		return nil, errors.New("invalid rendezvous endpoint or credential")
@@ -28,8 +32,8 @@ func Dial(ctx context.Context, baseURL, token string, client *http.Client) (net.
 	copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	u.Scheme = "wss"
 	u.Path = "/v1/tunnel"
-	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	c, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPClient: &copyClient, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}, Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
+	connectCtx, cancel := context.WithTimeout(dialCtx, 10*time.Second)
+	c, resp, err := websocket.Dial(connectCtx, u.String(), &websocket.DialOptions{HTTPClient: &copyClient, HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}, Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
 	cancel()
 	if err != nil {
 		if resp != nil && resp.Body != nil {
@@ -43,17 +47,17 @@ func Dial(ctx context.Context, baseURL, token string, client *http.Client) (net.
 	}
 	c.SetReadLimit(MaxFrameBytes)
 	waitStarted := time.Now()
-	readyCtx, readyCancel := context.WithTimeout(ctx, 30*time.Second)
+	readyCtx, readyCancel := context.WithTimeout(dialCtx, 30*time.Second)
 	typ, data, err := c.Read(readyCtx)
 	readyCancel()
 	if err != nil || typ != websocket.MessageText || string(data) != Ready {
 		c.CloseNow()
-		if err != nil && ctx.Err() == nil {
+		if err != nil && dialCtx.Err() == nil {
 			return nil, peerUnavailableError{waited: time.Since(waitStarted)}
 		}
 		return nil, errors.New("rendezvous peer unavailable")
 	}
-	conn := websocket.NetConn(ctx, c, websocket.MessageBinary)
+	conn := websocket.NetConn(connCtx, c, websocket.MessageBinary)
 	// NetConn disables its read limit; restore the protocol's frame bound.
 	c.SetReadLimit(MaxFrameBytes)
 	return &tunnelConn{Conn: conn, websocket: c}, nil
