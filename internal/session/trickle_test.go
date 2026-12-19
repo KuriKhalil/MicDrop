@@ -146,3 +146,103 @@ func TestTrickleIsBoundToPairedPhoneAndRevocation(t *testing.T) {
 		t.Fatal("revocation")
 	}
 }
+
+type relayTricklePeer struct {
+	continuousPeer
+	forceRelay bool
+}
+
+func (p *relayTricklePeer) ForceRelay() bool { return p.forceRelay }
+
+func TestForceRelayEnforcedOnTrickleFallbackAndAnswerCandidates(t *testing.T) {
+	relayCand := "candidate:p 1 udp 123 192.0.2.2 5001 typ relay"
+	hostCand := "candidate:p 1 udp 123 192.0.2.2 5001 typ host"
+	p := &relayTricklePeer{forceRelay: true}
+	p.enabled = true
+	p.local = trickleDescription + "a=candidate:h 1 udp 123 192.0.2.1 5000 typ relay\r\n"
+	p.status.State = "connected"
+	s := New(p, strings.Repeat("a", 43), time.Now())
+	s.version = 3
+	// Client requests Trickle ICE without Continuous ICE: must still inherit ForceRelay.
+	w := trickleCall(s, "", "/offer", s.invitation, `{"version":3}`)
+	var offer struct {
+		Session string
+		Trickle int `json:"trickle_ice_version"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &offer) != nil || offer.Trickle != 1 || s.trickle == nil || !s.trickle.RelayOnly {
+		t.Fatalf("expected relay-only trickle fallback, code=%d trickle=%+v", w.Code, s.trickle)
+	}
+	// Embedded host candidate in /answer must be rejected before reaching native Answer().
+	hostAnswer, _ := json.Marshal(map[string]any{"version": 3, "sdp": phoneDescription + "a=" + hostCand + "\r\n"})
+	if w := call(s, "/answer", offer.Session, string(hostAnswer)); w.Code != 400 || p.answers != 0 {
+		t.Fatalf("direct answer candidate bypassed ForceRelay: code=%d answers=%d", w.Code, p.answers)
+	}
+	relayAnswer, _ := json.Marshal(map[string]any{"version": 3, "sdp": phoneDescription + "a=" + relayCand + "\r\n"})
+	if w := call(s, "/answer", offer.Session, string(relayAnswer)); w.Code != 200 || p.answers != 1 {
+		t.Fatalf("relay answer failed: code=%d answers=%d", w.Code, p.answers)
+	}
+	// Trickle status host candidate must be rejected; relay candidate must be accepted.
+	if w := trickleCall(s, "", "/status", offer.Session, iceStatus()); w.Code != 400 || p.added != 0 {
+		t.Fatalf("direct trickle candidate bypassed ForceRelay: code=%d added=%d", w.Code, p.added)
+	}
+	relayStatus := strings.ReplaceAll(iceStatus(), "typ host", "typ relay")
+	if w := trickleCall(s, "", "/status", offer.Session, relayStatus); w.Code != 200 || p.added != 1 {
+		t.Fatalf("relay trickle candidate failed: code=%d added=%d", w.Code, p.added)
+	}
+	// Non-continuous recovery answer must also reject direct candidates under ForceRelay.
+	if w := call(s, "/recover-offer", offer.Session, firstRestart); w.Code != 200 {
+		t.Fatalf("recover-offer failed: code=%d", w.Code)
+	}
+	hostRecover, _ := json.Marshal(map[string]any{"version": 3, "generation": 1, "sdp": phoneDescription + "a=" + hostCand + "\r\n"})
+	if w := call(s, "/recover-answer", offer.Session, string(hostRecover)); w.Code != 400 || p.answers != 1 {
+		t.Fatalf("direct recovery answer bypassed ForceRelay: code=%d answers=%d", w.Code, p.answers)
+	}
+	relayRecover, _ := json.Marshal(map[string]any{"version": 3, "generation": 1, "sdp": phoneDescription + "a=" + relayCand + "\r\n"})
+	if w := call(s, "/recover-answer", offer.Session, string(relayRecover)); w.Code != 200 || p.answers != 2 {
+		t.Fatalf("relay recovery answer failed: code=%d answers=%d", w.Code, p.answers)
+	}
+}
+
+func TestForceRelayEnforcedOnNonTrickleAnswerAndContinuousRestart(t *testing.T) {
+	hostCand := "candidate:p 1 udp 123 192.0.2.2 5001 typ host"
+	relayCand := "candidate:p 1 udp 123 192.0.2.2 5001 typ relay"
+	// Non-trickle offer/answer under ForceRelay.
+	p := &relayTricklePeer{forceRelay: true}
+	p.status.State = "connected"
+	s := New(p, strings.Repeat("a", 43), time.Now())
+	s.version = 3
+	w := call(s, "/offer", s.invitation, `{"version":3}`)
+	var offer struct{ Session string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &offer) != nil {
+		t.Fatalf("non-trickle offer failed: code=%d", w.Code)
+	}
+	hostAnswer, _ := json.Marshal(map[string]any{"version": 3, "sdp": phoneDescription + "a=" + hostCand + "\r\n"})
+	if w := call(s, "/answer", offer.Session, string(hostAnswer)); w.Code != 400 || p.answers != 0 {
+		t.Fatalf("non-trickle direct answer bypassed ForceRelay: code=%d answers=%d", w.Code, p.answers)
+	}
+	relayAnswer, _ := json.Marshal(map[string]any{"version": 3, "sdp": phoneDescription + "a=" + relayCand + "\r\n"})
+	if w := call(s, "/answer", offer.Session, string(relayAnswer)); w.Code != 200 || p.answers != 1 {
+		t.Fatalf("non-trickle relay answer failed: code=%d answers=%d", w.Code, p.answers)
+	}
+
+	// Continuous ICE picking up refreshed ForceRelay on ICE restart.
+	cp := &relayTricklePeer{forceRelay: false}
+	cp.enabled = true
+	cp.local = trickleDescription
+	cp.status.State = "connected"
+	cs := New(cp, strings.Repeat("a", 43), time.Now())
+	cs.version = 3
+	cw := continuousOffer(cs, cs.invitation, true)
+	var cOffer struct{ Session string }
+	if cw.Code != 200 || json.Unmarshal(cw.Body.Bytes(), &cOffer) != nil {
+		t.Fatalf("continuous offer failed: code=%d", cw.Code)
+	}
+	ans, _ := json.Marshal(map[string]any{"version": 3, "sdp": phoneDescription})
+	if call(cs, "/answer", cOffer.Session, string(ans)).Code != 200 {
+		t.Fatal("continuous initial answer")
+	}
+	cp.forceRelay = true
+	if w := call(cs, "/recover-offer", cOffer.Session, firstRestart); w.Code != 200 || !cs.continuous.RelayOnly {
+		t.Fatalf("continuous restart did not refresh ForceRelay: code=%d relayOnly=%v", w.Code, cs.continuous.RelayOnly)
+	}
+}

@@ -333,3 +333,72 @@ func TestClientCertificateValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrollmentUnlocksBeforeOnPendingCallback(t *testing.T) {
+	storage := &memoryStore{}
+	phone := testCertificate(t, true)
+	other := testCertificate(t, true)
+	entered := make(chan Pending, 1)
+	release := make(chan struct{})
+	var armed atomic.Bool
+	var m *Manager
+	var err error
+	m, err = New(storage, strings.Repeat("a", 64), func(p Pending) {
+		if !armed.Load() {
+			return
+		}
+		// Re-entrant Manager calls inside onPending must not deadlock.
+		_ = m.Devices()
+		if m.Allowed(p.Fingerprint) {
+			t.Errorf("unapproved device already allowed: %s", p.Fingerprint)
+		}
+		entered <- p
+		<-release
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve(t, m, other)
+	armed.Store(true)
+	window, err := m.Open("192.168.1.2", 9844)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"version": 1, "secret": window.Secret, "label": "Phone"})
+	req := httptest.NewRequest(http.MethodPost, "https://paired.test/pair", bytes.NewReader(body))
+	req.TLS = &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{phone.Leaf}}
+	w := httptest.NewRecorder()
+
+	enrollDone := make(chan struct{})
+	go func() {
+		defer close(enrollDone)
+		m.Enrollment(w, req)
+	}()
+
+	var pending Pending
+	select {
+	case pending = <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("onPending did not run (possible lock deadlock)")
+	}
+	// While onPending is blocked, concurrent paired authorization checks must proceed immediately.
+	allowedDone := make(chan bool, 1)
+	go func() { allowedDone <- m.Allowed(keyOf(other)) }()
+	select {
+	case ok := <-allowedDone:
+		if !ok {
+			t.Fatal("already-approved device unexpectedly denied")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Allowed() stalled while onPending was blocked")
+	}
+	close(release)
+	select {
+	case <-enrollDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Enrollment did not complete")
+	}
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), pending.ID) {
+		t.Fatalf("unexpected enrollment response: %d %s", w.Code, w.Body.String())
+	}
+}
