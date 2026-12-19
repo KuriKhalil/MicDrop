@@ -40,7 +40,9 @@ using ScopedX509 = std::unique_ptr<X509, X509Deleter>;
 ScopedX509 ParseDER(const uint8_t* data, size_t size) {
   if (!data || size == 0 || size > 1024 * 1024) return nullptr;
   const uint8_t* ptr = data;
-  return ScopedX509(d2i_X509(nullptr, &ptr, static_cast<long>(size)));
+  ScopedX509 cert(d2i_X509(nullptr, &ptr, static_cast<long>(size)));
+  if (!cert || ptr != data + size) return nullptr;
+  return cert;
 }
 
 #if defined(__APPLE__)
@@ -125,6 +127,7 @@ uint32_t VerifyServerChainMacOS(
     if (!anchors.ref) return kErrorOutOfMemory;
     for (const auto& root_der : *exclusive_roots) {
       if (root_der.empty() || root_der.size() > 1024 * 1024) return kErrorInvalidData;
+      if (!ParseDER(root_der.data(), root_der.size())) return kErrorInvalidData;
       CFGuard<CFDataRef> cf_root(
           CFDataCreate(kCFAllocatorDefault, root_der.data(), static_cast<CFIndex>(root_der.size())));
       if (!cf_root.ref) return kErrorOutOfMemory;

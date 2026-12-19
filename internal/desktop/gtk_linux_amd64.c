@@ -2473,7 +2473,43 @@ static int mdCanRunModal(void) {
 }
 
 void md_ui_show_error(const char* message) {
+  if (gApp.headless_test && !gApp.allow_modals_in_test) {
+    return;
+  }
   if (!mdCanRunModal()) {
+    if (__atomic_load_n(&gApp.initialized, __ATOMIC_ACQUIRE) != 0 && gApp.quit_requested) {
+      return;
+    }
+    const char* display = getenv("DISPLAY");
+    const char* wayland = getenv("WAYLAND_DISPLAY");
+    if ((display == NULL || display[0] == '\0') && (wayland == NULL || wayland[0] == '\0')) {
+      return;
+    }
+    char err_buf[256];
+    if (!gGtk.loaded && !mdLoadGtkSymbols(err_buf, sizeof(err_buf))) {
+      return;
+    }
+    if (!gApp.gtk_inited) {
+      int argc = 0;
+      char** argv = NULL;
+      if (!gGtk.gtk_init_check(&argc, &argv)) {
+        return;
+      }
+      gApp.gtk_inited = 1;
+    }
+    void* dlg = gGtk.gtk_message_dialog_new(NULL, 0, MD_GTK_MESSAGE_WARNING, MD_GTK_BUTTONS_OK, "%s", "MicDrop");
+    if (dlg == NULL) {
+      return;
+    }
+    mdTrackModalObject(dlg);
+    gGtk.gtk_message_dialog_format_secondary_text(dlg, "%s", message != NULL ? message : "");
+    gGtk.gtk_dialog_run(dlg);
+    gGtk.gtk_widget_destroy(dlg);
+    int guard = 0;
+    while (gGtk.gtk_events_pending != NULL && gGtk.gtk_events_pending() && guard < 256) {
+      gGtk.gtk_main_iteration_do(0);
+      guard++;
+    }
     return;
   }
   void* dlg = gGtk.gtk_message_dialog_new(gApp.window, 1, MD_GTK_MESSAGE_WARNING, MD_GTK_BUTTONS_OK, "%s", "MicDrop");

@@ -993,6 +993,29 @@ class DraftReleaseTests(unittest.TestCase):
         staged = release.stage("ios", None, alias / "ios-out", 42, 1, SHA, IDENTITY, ios_ipa=alias / "downloaded.ipa")
         self.assertEqual(staged[0].name, "MicDrop-0.1.0-beta.1-ios-arm64-unsigned.ipa")
 
+    def test_source_run_handles_prefix_matching_tag_list_from_github_api(self):
+        # When exact tag does not exist yet, GitHub's /git/ref/tags/<tag> returns a JSON list of prefix matches.
+        api = FakeGitHub()
+        api.tag = [
+            {"ref": "refs/tags/v0.1.0-beta.1-rc.1", "object": {"type": "commit", "sha": "b" * 40}},
+        ]
+        run, identity, _ = release.source_run(api, 42)
+        self.assertEqual(run["head_sha"], SHA)
+        self.assertEqual(identity["version"], IDENTITY["version"])
+
+        # A list containing the exact tag pointing at a different commit must still fail closed.
+        api.tag = [
+            {"ref": "refs/tags/v0.1.0-beta.1-rc.1", "object": {"type": "commit", "sha": "b" * 40}},
+            {"ref": "refs/tags/v0.1.0-beta.1", "object": {"type": "commit", "sha": "b" * 40}},
+        ]
+        with self.assertRaisesRegex(ValueError, "existing tag does not point directly"):
+            release.source_run(api, 42)
+
+        # A list containing the exact tag pointing at the selected commit is accepted.
+        api.tag[1]["object"]["sha"] = SHA
+        run2, _, _ = release.source_run(api, 42)
+        self.assertEqual(run2["head_sha"], SHA)
+
 
 class VersionTests(unittest.TestCase):
     def test_invalid_or_non_increasing_android_versions_are_rejected(self):

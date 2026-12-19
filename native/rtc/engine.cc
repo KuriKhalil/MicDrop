@@ -37,6 +37,7 @@
 #include <cstring>
 #include <future>
 #include <iomanip>
+#include <locale>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -149,7 +150,7 @@ class StatsDone : public webrtc::RTCStatsCollectorCallback {
         report->GetAs<webrtc::RTCRemoteIceCandidateStats>(*pair->remote_candidate_id) : nullptr;
     done.set_value({"\"packets_sent\":" + std::to_string(packets) + ",\"bytes_sent\":" +
         std::to_string(bytes) + ",\"opus\":" + (opus ? "true" : "false") +
-        ",\"target_bitrate_bps\":" + (target_bitrate ? std::to_string(*target_bitrate) : "null") +
+        ",\"target_bitrate_bps\":" + micdrop::FormatJsonDouble(target_bitrate) +
         ",\"return_packets_received\":" + std::to_string(incoming_packets) +
         ",\"return_bytes_received\":" + std::to_string(incoming_bytes) +
         ",\"media_transport\":" + micdrop::SelectedMediaTransport(*report).Json(), pair ? pair->id() : "",
@@ -547,6 +548,7 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
     std::lock_guard lock(ice_mutex);
     const auto& s = gathering_summary;
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     out << "{\"result\":\"" << gathering_result << "\",\"elapsed_ms\":" << gathering_elapsed_ms
         << ",\"relay_only\":" << (s.relay_only ? "true" : "false")
         << ",\"host_candidates\":" << s.host << ",\"reflexive_candidates\":" << s.reflexive
@@ -584,6 +586,7 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
       default: break;
     }
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     const bool bridge_failed = micdrop::MicrophoneReturn(source) && device->BridgeFailed();
     const auto bridge_error = device->BridgeError();
     const auto tls = tls_verification->Snapshot();
@@ -607,8 +610,10 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
         << ",\"bridge_mix_channels\":" << device->BridgeMixChannels()
         << ",\"source_rate_hz\":" << device->SourceRate() << ",\"source_channels\":" << device->SourceChannels()
         << ",\"pcm_frames_sent\":" << device->SentFrames() << ",\"decoded_nonzero_frames\":" << device->ReceivedFrames()
-        << ",\"decoded_distinct_stereo_frames\":" << device->StereoFrames()
-        << ",\"encoder_channels\":" << encoders->channels.load()
+        << ",\"decoded_distinct_stereo_frames\":" << device->StereoFrames();
+    // Only the synthetic phone in the native loopback test needs a playout clock.
+    if (source == 4) out << ",\"headless_playout_frames\":" << device->HeadlessPlayoutFrames();
+    out << ",\"encoder_channels\":" << encoders->channels.load()
         << ",\"encoder_packet_ms_at_creation\":" << encoders->packet_ms.load()
         << ",\"encoder_bitrate_bps_at_creation\":" << encoders->initial_bitrate.load()
         << ",\"route_selection\":" << route << ',' << stats.json << '}';

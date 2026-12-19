@@ -150,6 +150,16 @@ int main() {
     Require(missing_intermediate.Initialize(true), "Missing-intermediate engine creation failed");
     auto incomplete = missing_intermediate.MakeVerifier(diagnostics);
     Require(!incomplete.Verify(server.Get(0)), "Incomplete chain accepted without an intermediate");
+#ifndef _WIN32
+    // Reject DER certificates with trailing garbage bytes (ParseDER must consume the full buffer).
+    micdrop::PosixCertificateVerifier::RootList trailing_roots = trusted.roots;
+    Require(!trailing_roots.empty(), "Trusted root DER missing");
+    trailing_roots[0].push_back(0x00);
+    micdrop::PosixCertificateVerifier trailing_root_verifier(
+        diagnostics, trailing_roots, micdrop::test::kShortVerifyUnixSeconds);
+    Require(!trailing_root_verifier.VerifyChain(server),
+            "POSIX trust verifier accepted root DER with trailing bytes");
+#endif
     // Success after failures must not retain an old error code.
     Require(verifier.VerifyChain(server), "Valid chain did not recover after rejection");
     const auto stats = diagnostics->Snapshot();
@@ -157,11 +167,11 @@ int main() {
     constexpr uint64_t kExpectedChecks = 8;
     constexpr uint64_t kExpectedFailures = 6;
 #elif defined(__APPLE__)
+    constexpr uint64_t kExpectedChecks = 12;
+    constexpr uint64_t kExpectedFailures = 10;
+#else
     constexpr uint64_t kExpectedChecks = 11;
     constexpr uint64_t kExpectedFailures = 9;
-#else
-    constexpr uint64_t kExpectedChecks = 10;
-    constexpr uint64_t kExpectedFailures = 8;
 #endif
     Require(stats.checks == kExpectedChecks &&
                 stats.failures == kExpectedFailures &&

@@ -99,7 +99,7 @@ func (s *Server) recoverOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.continuous != nil {
-		s.continuous = &rtc.ContinuousICE{Generation: request.Generation, RelayOnly: s.continuous.RelayOnly}
+		s.continuous = &rtc.ContinuousICE{Generation: request.Generation, RelayOnly: s.forceRelay()}
 		if err := s.continuous.Observe(offer); err != nil {
 			s.stop("ice_exchange_failed")
 			http.Error(w, "Recovery ICE unavailable", 500)
@@ -138,6 +138,11 @@ func (s *Server) recoverAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.continuous != nil {
 		if err := s.continuous.SetRemote(request.SDP); err != nil {
+			http.Error(w, "Invalid recovery ICE answer", 400)
+			return
+		}
+	} else if s.forceRelay() {
+		if err := (&rtc.ICEExchange{RelayOnly: true}).SetRemote(request.SDP); err != nil {
 			http.Error(w, "Invalid recovery ICE answer", 400)
 			return
 		}

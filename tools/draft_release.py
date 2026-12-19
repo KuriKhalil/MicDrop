@@ -552,6 +552,14 @@ def source_run(api, run_id):
     notes = source_file(api, run["head_sha"], f"docs/releases/{identity['version']}.md")
     tag = "v" + identity["version"]
     ref = api.request("GET", "/git/ref/tags/" + tag)
+    expected_ref = "refs/tags/" + tag
+    if isinstance(ref, list):
+        ref = next(
+            (item for item in ref if isinstance(item, dict) and item.get("ref") == expected_ref),
+            None,
+        )
+    elif ref is not None and (not isinstance(ref, dict) or (ref.get("ref") and ref.get("ref") != expected_ref)):
+        ref = None
     if ref and (ref.get("object", {}).get("type") != "commit" or ref.get("object", {}).get("sha") != run["head_sha"]):
         raise ValueError("An existing tag does not point directly at the selected commit")
     return run, identity, notes

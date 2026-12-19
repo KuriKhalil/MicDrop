@@ -39,6 +39,7 @@ class PlaybackService : MediaLibraryService() {
     private var pending: PendingConnection? = null
     private var focus: AudioFocusRequest? = null
     private var focusGeneration: String? = null
+    private val interruptionWindow = PauseWindow()
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var noisyRegistered = false
     private var destroyed = false
@@ -68,14 +69,21 @@ class PlaybackService : MediaLibraryService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         if (controllerInfo.isTrusted) mediaSession else null
-    internal fun observe(observer: (SessionView) -> Unit) { observers.add(observer); observer(shownView()) }
+    internal fun observe(observer: (SessionView) -> Unit) {
+        expireInterruptionIfNeeded()
+        observers.add(observer); observer(shownView())
+    }
     internal fun removeObserver(observer: (SessionView) -> Unit) { observers.remove(observer) }
     internal fun outputActionToken(): String? = sessionState.token.takeIf {
         !destroyed && sessionState.view.retained && sessionState.view.phase != SessionPhase.STOPPING
     }
     internal fun stopFromActivity() { sessionState.token?.let { stopSession(it, StopReason.USER) } }
-    internal fun pauseFromActivity() { sessionState.token?.let { pauseSession(it, false, StopReason.PAUSE) } }
+    internal fun pauseFromActivity() {
+        if (expireInterruptionIfNeeded()) return
+        sessionState.token?.let { pauseSession(it, false, StopReason.PAUSE) }
+    }
     internal fun setOutputEnabled(enabled: Boolean, fromWindows: Boolean = false) {
+        expireInterruptionIfNeeded()
         if (destroyed || !sessionState.view.canSetOutput) return
         outputEnabled = enabled
         AppAudioSettings.update(this) { it.afterOutput(enabled, fromWindows) }
@@ -83,6 +91,7 @@ class PlaybackService : MediaLibraryService() {
         publish()
     }
     internal fun setOutputSelection(selected: OutputSelection): Boolean {
+        expireInterruptionIfNeeded()
         if (destroyed || sessionState.view.phase !in listOf(SessionPhase.PLAYING, SessionPhase.RECOVERING,
                 SessionPhase.PAUSED, SessionPhase.INTERRUPTED)) return false
         val refreshed = OutputDevices.refresh(this, selected) ?: return false
@@ -158,6 +167,7 @@ class PlaybackService : MediaLibraryService() {
 
     internal fun connectFromActivity(text: String, fastRecovery: Boolean, baseline: OutputSnapshot?, reconnect: Boolean,
         enabledOutput: Boolean = true, selectedOutput: OutputSelection = outputSelection) {
+        expireInterruptionIfNeeded()
         if (sessionState.view.busy) return
         outputPause = null; protectedDefaultSpeaker = false
         record("app_connect")
@@ -326,10 +336,11 @@ class PlaybackService : MediaLibraryService() {
 
     internal fun playFromMediaControls() {
         if (MicrophoneService.lastView.ownsSession) return
+        expireInterruptionIfNeeded()
         val id = sessionState.token ?: return
         record("media_play")
         if (sessionState.queuePlay(id)) {
-            handler.removeCallbacks(interruptionTimeout)
+            cancelInterruption()
             publish(); return
         }
         if (sessionState.view.phase == SessionPhase.INTERRUPTED) { resumeInterrupted(true); return }
@@ -345,6 +356,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun focusChanged(change: Int) {
+        if (expireInterruptionIfNeeded()) return
         val id = sessionState.token ?: return
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -367,9 +379,12 @@ class PlaybackService : MediaLibraryService() {
         if (!sessionState.pause(id, automatic)) return
         record(if (automatic) "automatic_resume_armed" else "manual_pause")
         receiver?.close(reason) // mute locally before publishing Play
-        if (sessionState.resumeOnFocus && !wasWaiting) handler.postDelayed(interruptionTimeout, 5 * 60 * 1000L)
+        if (sessionState.resumeOnFocus && !wasWaiting) {
+            interruptionWindow.retain(SystemClock.elapsedRealtime())
+            handler.postDelayed(interruptionTimeout, interruptionWindow.limitMs)
+        }
         if (!sessionState.resumeOnFocus) {
-            handler.removeCallbacks(interruptionTimeout)
+            cancelInterruption()
             abandonFocus()
         }
         publish()
@@ -380,14 +395,14 @@ class PlaybackService : MediaLibraryService() {
         if (sessionState.view.phase != SessionPhase.INTERRUPTED) return
         val text = link ?: return
         record(if (userRequested) "manual_resume" else "focus_resume")
-        handler.removeCallbacks(interruptionTimeout)
+        cancelInterruption()
         beginConnection(text, fast, null, !userRequested, true, resume = SessionResume.resumed(userRequested))
     }
 
     private fun stopSession(id: String, reason: StopReason) {
         if (!sessionState.stopping(id)) return
         record("stop_${reason.wire}")
-        pending = null; cancelLookups(); handler.removeCallbacks(interruptionTimeout); handler.removeCallbacks(startTimeout)
+        pending = null; cancelLookups(); cancelInterruption(); handler.removeCallbacks(startTimeout)
         PausedPlayback.clear(this)
         receiver?.close(reason)
         publish()
@@ -396,6 +411,9 @@ class PlaybackService : MediaLibraryService() {
 
     private fun finish(id: String, message: String, failed: Boolean = false, diagnostics: String? = null) {
         val pausing = sessionState.view.phase == SessionPhase.PAUSING && !failed
+        // Focus may have returned in time but cleanup can outlast the window.
+        // Disarm before finish chooses the next phase and appends the Stop confirmation.
+        if (pausing) takeExpiredInterruption(id)
         val result = if (pausing) sessionState.view.message + message.substringAfter('\n', "").let { if (it.isEmpty()) "" else "\n$it" } else message
         if (!sessionState.finish(id, result, failed, diagnostics)) return
         receiver = null; pending = null; handler.removeCallbacks(startTimeout)
@@ -427,9 +445,29 @@ class PlaybackService : MediaLibraryService() {
     private fun saveTicket(id: String) {
         link?.let { PausedPlayback.save(this, ResumeTicket(id, ResumeTicket.fingerprint(it), fast)) }
     }
-    private val interruptionTimeout = Runnable {
+    private val interruptionTimeout: Runnable = object : Runnable {
+        override fun run() {
+            if (expireInterruptionIfNeeded() || !sessionState.resumeOnFocus) return
+            val remaining = interruptionWindow.remainingMs(SystemClock.elapsedRealtime()) ?: return
+            handler.postDelayed(this, maxOf(1L, remaining))
+        }
+    }
+    private fun cancelInterruption() {
+        handler.removeCallbacks(interruptionTimeout)
+        interruptionWindow.clear()
+    }
+    private fun takeExpiredInterruption(id: String): Boolean {
+        if (!interruptionWindow.expirePlayback(sessionState, id, SystemClock.elapsedRealtime())) return false
+        handler.removeCallbacks(interruptionTimeout)
+        abandonFocus()
         record("focus_resume_timeout")
-        sessionState.token?.let { pauseSession(it, false, StopReason.FOCUS_TRANSIENT) }
+        return true
+    }
+    private fun expireInterruptionIfNeeded(): Boolean {
+        val id = sessionState.token ?: return false
+        if (!takeExpiredInterruption(id)) return false
+        if (receiver == null) completePause(id) else publish()
+        return true
     }
     private val startTimeout = Runnable {
         pending?.let { finish(it.id, "Android did not make playback ready. Open MicDrop and try Reconnect.", true) }
@@ -437,6 +475,8 @@ class PlaybackService : MediaLibraryService() {
     private fun cancelLookups() { playLookup.clear(); lookups.toList().forEach { it.cancel(false) } }
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            expireInterruptionIfNeeded()
+            if (!noisyRegistered) return
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && receiver?.mediaOutputBecomingNoisy() == true) {
                 record("media_output_checking")
                 return
@@ -469,7 +509,7 @@ class PlaybackService : MediaLibraryService() {
         focus?.let { audio.abandonAudioFocusRequest(it) }; focus = null
     }
     private fun releaseTransport() {
-        cancelLookups(); handler.removeCallbacks(interruptionTimeout); handler.removeCallbacks(renewWakeLock)
+        cancelLookups(); cancelInterruption(); handler.removeCallbacks(renewWakeLock)
         wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
         if (noisyRegistered) { unregisterReceiver(noisy); noisyRegistered = false }
         abandonFocus()
@@ -489,6 +529,7 @@ class PlaybackService : MediaLibraryService() {
         player.update(view, sessionState.token, sessionState.resumeOnFocus, sessionState.playAfterPause)
     }
     override fun onTaskRemoved(rootIntent: Intent?) {
+        expireInterruptionIfNeeded()
         // A transient interruption still has explicit bounded playback intent.
         if (!sessionState.view.busy) super.onTaskRemoved(rootIntent)
     }
