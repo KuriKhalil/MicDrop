@@ -53,11 +53,7 @@ int32_t AudioDevice::StopRecording() {
 void AudioDevice::Send(const int16_t* samples) {
   auto* transport = transport_.load(std::memory_order_acquire);
   if (!recording_.load(std::memory_order_acquire) || !authorized_.load(std::memory_order_acquire) || !transport) return;
-  static constexpr std::array<int16_t, 960> kSilence{};
-  const int16_t* out = desktop_muted_.load(std::memory_order_acquire) ? kSilence.data() : samples;
-  uint32_t level = 0;
-  // WebRTC expects bytes per frame here (16-bit * stereo), not per channel.
-  transport->RecordedDataIsAvailable(out, 480, 4, 2, 48000, 0, 0, 0, false, level);
+  SendStereo10ms(transport, samples, DesktopMuted());
   sent_frames_ += 480;
 }
 bool AudioDevice::OnCaptureFormat(const char* device_id, uint32_t sample_rate, uint32_t channels) {
@@ -219,6 +215,9 @@ bool AudioDevice::PullBridge(float* stereo, uint32_t frames, uint64_t gate) {
       if (samples[i * 2] != 0 || samples[i * 2 + 1] != 0) ++received_frames_;
       if (std::abs(int(samples[i * 2]) - samples[i * 2 + 1]) > 100) ++stereo_frames_;
     }
+    // The simulated phone uses the probe device. Count actual decoder pulls,
+    // including silence, without counting zero padding or a missing transport.
+    if (source_ == 1) headless_playout_frames_.fetch_add(count, std::memory_order_relaxed);
     return true;
   });
   if (!filled) return false;

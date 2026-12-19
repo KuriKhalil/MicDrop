@@ -1,5 +1,6 @@
 #include "../../native/rtc/playout_transport.h"
 #include "../../native/rtc/playout_buffer.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 
@@ -7,6 +8,13 @@ struct Transport {
   size_t count = 960;
   int result = 0, calls = 0;
   bool valid = true;
+  std::array<int16_t, 960> sent{};
+  void RecordedDataIsAvailable(const void* data, size_t frames, size_t bytes, size_t channels,
+      uint32_t rate, uint32_t, int32_t, uint32_t, bool, uint32_t&) {
+    ++calls;
+    valid = valid && frames == 480 && bytes == 4 && channels == 2 && rate == 48000;
+    if (valid) std::copy_n(static_cast<const int16_t*>(data), sent.size(), sent.begin());
+  }
   int32_t NeedMorePlayData(size_t frames, size_t bytes, size_t channels, uint32_t rate,
       void* out, size_t& returned, int64_t*, int64_t*) {
     ++calls;
@@ -18,7 +26,24 @@ struct Transport {
   }
 };
 
+static bool DesktopMute() {
+  Transport first, second;
+  std::array<int16_t, 960> block{}, silence{};
+  for (size_t i = 0; i < block.size(); ++i) block[i] = i % 2 ? -2000 : 1000;
+  const auto original = block;
+  int calls = 0;
+  for (bool muted : {true, false, true, true, false}) {
+    micdrop::SendStereo10ms(&first, block.data(), muted);
+    micdrop::SendStereo10ms(&second, block.data(), false);
+    ++calls;
+    if (!first.valid || !second.valid || first.calls != calls || second.calls != calls ||
+        first.sent != (muted ? silence : original) || second.sent != original || block != original) return false;
+  }
+  return true;
+}
+
 int main() {
+  if (!DesktopMute()) { std::puts("Per-peer desktop mute changed PCM or callback cadence"); return 1; }
   Transport transport;
   std::array<int16_t, 962> samples{};
   samples.front() = 42; samples.back() = 43;

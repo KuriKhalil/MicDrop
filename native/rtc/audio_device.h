@@ -30,6 +30,7 @@ class AudioDevice : public webrtc::AudioDeviceModule,
   uint64_t SentFrames() const { return sent_frames_; }
   uint64_t ReceivedFrames() const { return received_frames_; }
   uint64_t StereoFrames() const { return stereo_frames_; }
+  uint64_t HeadlessPlayoutFrames() const { return headless_playout_frames_.load(std::memory_order_relaxed); }
   uint32_t SourceRate() const { return source_rate_; }
   uint32_t SourceChannels() const { return source_channels_; }
   bool Failed() const { return failed_ || bridge_failed_; }
@@ -125,6 +126,7 @@ class AudioDevice : public webrtc::AudioDeviceModule,
   std::atomic<bool> initialized_{false}, authorized_{false}, recording_{false}, playing_{false}, failed_{false};
   std::atomic<bool> bridge_failed_{false}, desktop_muted_{false};
   std::atomic<uint64_t> sent_frames_{0}, received_frames_{0}, stereo_frames_{0};
+  std::atomic<uint64_t> headless_playout_frames_{0};
   std::atomic<uint32_t> source_rate_{0}, source_channels_{0};
   std::mutex producer_mutex_;
   std::thread producer_, playout_;
