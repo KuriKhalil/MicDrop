@@ -8,18 +8,25 @@ import XCTest
 final class MicrophoneControlTests: XCTestCase {
     private static let usb = AudioPortDescriptor(
         uid: "test-usb", type: MicrophoneKind.PortType.usbAudio, isInput: true)
+    private static let headset = AudioPortDescriptor(
+        uid: "test-hfp", type: MicrophoneKind.PortType.bluetoothHFP, isInput: true)
+    private static let headsetOutput = AudioPortDescriptor(
+        uid: "test-hfp", type: MicrophoneKind.PortType.bluetoothHFP, isInput: false)
 
     private final class Session: MicrophoneRouting.SessionControl {
         var available = [MicrophoneControlTests.usb]
+        var inputs = [MicrophoneControlTests.usb]
+        var outputs: [AudioPortDescriptor] = []
+        var options: UInt = 0
         func availableInputs() -> [AudioPortDescriptor]? { available }
-        func currentInputs() -> [AudioPortDescriptor] { [MicrophoneControlTests.usb] }
-        func currentOutputs() -> [AudioPortDescriptor] { [] }
+        func currentInputs() -> [AudioPortDescriptor] { inputs }
+        func currentOutputs() -> [AudioPortDescriptor] { outputs }
         var sampleRate: Double { 48_000 }
         var outputNumberOfChannels: Int { 2 }
         var isActive: Bool { true }
         var categoryRawValue: String { AudioSessionPlan.Category.playAndRecord.rawValue }
         var modeRawValue: String { AudioSessionPlan.Mode.default.rawValue }
-        var categoryOptionsRawValue: UInt { 0 }
+        var categoryOptionsRawValue: UInt { options }
         func setPreferredInput(uid: String?) throws {}
         func reactivate() throws {}
     }
@@ -101,15 +108,20 @@ final class MicrophoneControlTests: XCTestCase {
 
     func testRestoreHeadsetWaitsForInputInitAndReportsInitOrStartFailure() throws {
         defer { MicrophoneCapture.setApplicationInputMuted(false) }
-        let selection = try XCTUnwrap(MicrophoneSelection(port: Self.usb))
+        let selection = try XCTUnwrap(MicrophoneSelection(port: Self.headset))
 
         func makeControl(
             input: MicrophoneCapture.InputInitialization, engine: FailingEngine
-        ) -> (MicrophoneControl, Hooks, MicrophoneRouting) {
+        ) throws -> (MicrophoneControl, Hooks, HeadsetRecovery, MicrophoneRouting) {
             let session = Session()
+            session.available = [Self.headset]
+            session.inputs = [Self.headset]
+            session.outputs = [Self.headsetOutput]
+            session.options = AudioSessionPlan.CategoryOptions.allowBluetooth.rawValue
             let routing = MicrophoneRouting(
                 selection: selection, session: session, calls: Calls(), clock: SystemMonotonicClock(),
                 lost: {}, monitor: nil)
+            _ = try routing.activate(timeoutMs: 0, cancelled: { false })
             let capture = MicrophoneCapture(input: input)
             capture.attach(engine)
             let recovery = HeadsetRecovery()
@@ -120,21 +132,25 @@ final class MicrophoneControlTests: XCTestCase {
                 mode: .microphone, selection: selection, routing: routing,
                 capture: capture, recovery: recovery, host: Host(), hooks: hooks)
             XCTAssertTrue(recovery.request(nowMs: 1_000))
-            return (control, hooks, routing)
+            return (control, hooks, recovery, routing)
         }
 
         // Pending/notRequested input init waits for the next recovery step without throwing or failing.
         let pendingInput = MicrophoneCapture.InputInitialization()
-        let (pendingControl, pendingHooks, pendingRouting) = makeControl(
-            input: pendingInput, engine: FailingEngine())
+        let pendingEngine = FailingEngine()
+        let (pendingControl, pendingHooks, pendingRecovery, pendingRouting) = try makeControl(
+            input: pendingInput, engine: pendingEngine)
         defer { try? pendingRouting.close() }
         try pendingControl.restoreHeadset(token: "test-token")
         XCTAssertTrue(pendingHooks.failures.isEmpty)
+        XCTAssertTrue(pendingRecovery.pending())
 
         // Failed input init reports .microphoneInit instead of throwing an unhandled CaptureError.
         let failedInput = MicrophoneCapture.InputInitialization()
         failedInput.complete(NSError(domain: "test", code: 1))
-        let (failedControl, failedHooks, failedRouting) = makeControl(input: failedInput, engine: FailingEngine())
+        let failedEngine = FailingEngine()
+        let (failedControl, failedHooks, _, failedRouting) = try makeControl(
+            input: failedInput, engine: failedEngine)
         defer { try? failedRouting.close() }
         try failedControl.restoreHeadset(token: "test-token")
         XCTAssertEqual(failedHooks.failures, [.microphoneInit])
@@ -142,9 +158,10 @@ final class MicrophoneControlTests: XCTestCase {
         // resume() start failure reports .microphoneStart instead of throwing an unhandled CaptureError.
         let readyInput = MicrophoneCapture.InputInitialization()
         readyInput.complete(nil)
-        let engine = FailingEngine()
-        engine.startResult = -1
-        let (startFailControl, startFailHooks, startFailRouting) = makeControl(input: readyInput, engine: engine)
+        let startFailEngine = FailingEngine()
+        startFailEngine.startResult = -1
+        let (startFailControl, startFailHooks, _, startFailRouting) = try makeControl(
+            input: readyInput, engine: startFailEngine)
         defer { try? startFailRouting.close() }
         try startFailControl.restoreHeadset(token: "test-token")
         XCTAssertEqual(startFailHooks.failures, [.microphoneStart])
