@@ -40,7 +40,9 @@ using ScopedX509 = std::unique_ptr<X509, X509Deleter>;
 ScopedX509 ParseDER(const uint8_t* data, size_t size) {
   if (!data || size == 0 || size > 1024 * 1024) return nullptr;
   const uint8_t* ptr = data;
-  return ScopedX509(d2i_X509(nullptr, &ptr, static_cast<long>(size)));
+  ScopedX509 cert(d2i_X509(nullptr, &ptr, static_cast<long>(size)));
+  if (!cert || ptr != data + size) return nullptr;
+  return cert;
 }
 
 #if defined(__APPLE__)

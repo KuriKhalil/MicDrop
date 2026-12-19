@@ -1,7 +1,12 @@
 #pragma once
 #include "api/stats/rtc_stats_report.h"
 #include "api/stats/rtcstats_objects.h"
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 
 namespace micdrop {
@@ -71,4 +76,14 @@ inline MediaTransport SelectedMediaTransport(const webrtc::RTCStatsReport& repor
   }
   return result;
 }
+// Format optional floating-point telemetry as RFC 8259 JSON without depending
+// on the process C locale (which GTK may switch to a comma-decimal locale).
+inline std::string FormatJsonDouble(std::optional<double> value) {
+  if (!value || !std::isfinite(*value)) return "null";
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::fixed << std::setprecision(6) << *value;
+  return out.str();
+}
+
 }  // namespace micdrop

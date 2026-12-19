@@ -6,6 +6,8 @@
 #include <CoreAudio/CATapDescription.h>
 #include <CoreAudio/CoreAudio.h>
 #include <Foundation/Foundation.h>
+#include <dispatch/dispatch.h>
+#include <stdatomic.h>
 
 #if __has_feature(objc_arc)
 #define MD_BRIDGE_CF(type, expr) (__bridge type)(expr)
@@ -96,5 +98,155 @@ void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID agg
         AudioHardwareDestroyProcessTap(tap_id);
       }
     }
+  }
+}
+
+@interface MicDropAliveListener : NSObject {
+ @private
+  AudioObjectID _device;
+  dispatch_queue_t _queue;
+  AudioObjectPropertyListenerBlock _block;
+  atomic_int _invalidated;
+  BOOL _registered;
+}
+- (instancetype)initWithDevice:(AudioObjectID)device;
+- (BOOL)isInvalidated;
+- (void)markInvalidated;
+- (void)stop;
+@end
+
+@implementation MicDropAliveListener
+
+- (instancetype)initWithDevice:(AudioObjectID)device {
+  self = [super init];
+  if (self == nil) {
+    return nil;
+  }
+  _device = device;
+  atomic_init(&_invalidated, 0);
+  AudioObjectPropertyAddress addr = {
+      kAudioDevicePropertyDeviceIsAlive,
+      kAudioObjectPropertyScopeGlobal,
+      kAudioObjectPropertyElementMain,
+  };
+  if (device != kAudioObjectUnknown && AudioObjectHasProperty(device, &addr)) {
+    _queue = dispatch_queue_create("io.micdrop.alive", DISPATCH_QUEUE_SERIAL);
+    if (_queue != NULL) {
+      MicDropAliveListener* __unsafe_unretained target = self;
+      AudioObjectPropertyListenerBlock listenerBlock =
+          ^(UInt32 inNumberAddresses, const AudioObjectPropertyAddress* inAddresses) {
+            (void)inNumberAddresses;
+            (void)inAddresses;
+            UInt32 alive = 0;
+            UInt32 size = sizeof(alive);
+            AudioObjectPropertyAddress queryAddr = {
+                kAudioDevicePropertyDeviceIsAlive,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain,
+            };
+            if (AudioObjectGetPropertyData(device, &queryAddr, 0, NULL, &size, &alive) != noErr ||
+                alive == 0) {
+              [target markInvalidated];
+            }
+          };
+      _block = [listenerBlock copy];
+      if (AudioObjectAddPropertyListenerBlock(device, &addr, _queue, _block) == noErr) {
+        _registered = YES;
+      } else {
+        MD_OBJC_RELEASE(_block);
+        _block = nil;
+#if !__has_feature(objc_arc)
+        dispatch_release(_queue);
+#endif
+        _queue = NULL;
+      }
+    }
+  }
+  return self;
+}
+
+- (BOOL)isInvalidated {
+  return atomic_load_explicit(&_invalidated, memory_order_acquire) != 0;
+}
+
+- (void)markInvalidated {
+  atomic_store_explicit(&_invalidated, 1, memory_order_release);
+}
+
+- (void)stop {
+  if (_registered && _queue != NULL && _block != nil) {
+    AudioObjectPropertyAddress addr = {
+        kAudioDevicePropertyDeviceIsAlive,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain,
+    };
+    AudioObjectRemovePropertyListenerBlock(_device, &addr, _queue, _block);
+    // Synchronously drain any in-flight listener block before releasing self.
+    dispatch_sync(_queue, ^{
+    });
+    _registered = NO;
+  }
+  if (_block != nil) {
+    MD_OBJC_RELEASE(_block);
+    _block = nil;
+  }
+  if (_queue != NULL) {
+#if !__has_feature(objc_arc)
+    dispatch_release(_queue);
+#endif
+    _queue = NULL;
+  }
+}
+
+- (void)dealloc {
+  [self stop];
+#if !__has_feature(objc_arc)
+  [super dealloc];
+#endif
+}
+
+@end
+
+void* micdrop_macos_alive_listener_create(AudioObjectID device) {
+  @autoreleasepool {
+    MicDropAliveListener* listener = [[MicDropAliveListener alloc] initWithDevice:device];
+    if (listener == nil) {
+      return NULL;
+    }
+#if __has_feature(objc_arc)
+    return (void*)CFBridgingRetain(listener);
+#else
+    return (void*)listener;
+#endif
+  }
+}
+
+int micdrop_macos_alive_listener_is_invalidated(void* handle) {
+  if (handle == NULL) {
+    return 0;
+  }
+  @autoreleasepool {
+#if __has_feature(objc_arc)
+    MicDropAliveListener* listener = (__bridge MicDropAliveListener*)handle;
+#else
+    MicDropAliveListener* listener = (MicDropAliveListener*)handle;
+#endif
+    return [listener isInvalidated] ? 1 : 0;
+  }
+}
+
+void micdrop_macos_alive_listener_destroy(void* handle) {
+  if (handle == NULL) {
+    return;
+  }
+  @autoreleasepool {
+#if __has_feature(objc_arc)
+    MicDropAliveListener* listener = (MicDropAliveListener*)CFBridgingRelease(handle);
+    [listener stop];
+#else
+    MicDropAliveListener* listener = (MicDropAliveListener*)handle;
+    [listener stop];
+    [listener release];
+#endif
   }
 }

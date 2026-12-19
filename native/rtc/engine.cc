@@ -149,7 +149,7 @@ class StatsDone : public webrtc::RTCStatsCollectorCallback {
         report->GetAs<webrtc::RTCRemoteIceCandidateStats>(*pair->remote_candidate_id) : nullptr;
     done.set_value({"\"packets_sent\":" + std::to_string(packets) + ",\"bytes_sent\":" +
         std::to_string(bytes) + ",\"opus\":" + (opus ? "true" : "false") +
-        ",\"target_bitrate_bps\":" + (target_bitrate ? std::to_string(*target_bitrate) : "null") +
+        ",\"target_bitrate_bps\":" + micdrop::FormatJsonDouble(target_bitrate) +
         ",\"return_packets_received\":" + std::to_string(incoming_packets) +
         ",\"return_bytes_received\":" + std::to_string(incoming_bytes) +
         ",\"media_transport\":" + micdrop::SelectedMediaTransport(*report).Json(), pair ? pair->id() : "",
