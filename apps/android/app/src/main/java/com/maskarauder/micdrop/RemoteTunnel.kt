@@ -94,7 +94,11 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
             if (ready || text != "$PROTOCOL ready") abort() else ready = true
         }
         override fun onMessage(bytes: ByteBuffer) {
-            if (!ready || !bytes.hasRemaining() || bytes.remaining() > 65536 || !queue.offer(bytes)) abort()
+            if (!ready || !bytes.hasRemaining() || bytes.remaining() > 65536) {
+                abort()
+                return
+            }
+            deliverIncomingBinary(bytes)
         }
         override fun onClose(code: Int, reason: String, remote: Boolean) { stopped.set(true) }
         override fun onError(error: Exception) {
@@ -106,7 +110,6 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
                 else SignalingIoFailure(signalingIoProblem(error))
             stopped.set(true)
         }
-        private fun abort() { failed = IOException("Invalid rendezvous stream"); this@RemoteTunnel.close() }
     }.apply {
         isDaemon = true
         connectionLostTimeout = 0
@@ -163,9 +166,36 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
             while (client.hasBufferedData()) { check(); Thread.sleep(5) }
         }
     }
+    private fun abort() {
+        if (failed == null) failed = IOException("Invalid rendezvous stream")
+        close()
+    }
+    internal fun deliverIncomingBinary(bytes: ByteBuffer) {
+        if (!enqueueIncoming(bytes) && !stopped.get() && !closing.get()) {
+            abort()
+        }
+    }
+    internal fun enqueueIncoming(bytes: ByteBuffer): Boolean {
+        while (!stopped.get() && !closing.get()) {
+            try {
+                if (queue.offer(bytes, 100, TimeUnit.MILLISECONDS)) {
+                    if (stopped.get() || closing.get()) {
+                        queue.clear()
+                        return false
+                    }
+                    return true
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        return false
+    }
     override fun close() {
         stopped.set(true)
         if (!closing.compareAndSet(false, true)) return
+        queue.clear()
         runCatching { ownedSocket.get()?.close() }
         runCatching { client.closeConnection(1000, "") }
     }
