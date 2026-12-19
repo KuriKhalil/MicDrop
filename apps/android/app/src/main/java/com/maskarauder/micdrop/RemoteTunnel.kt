@@ -170,7 +170,13 @@ internal class RemoteTunnel(remote: RemoteConnection, private val checkpoint: ()
     internal fun enqueueIncoming(bytes: ByteBuffer): Boolean {
         while (!stopped.get() && !closing.get()) {
             try {
-                if (queue.offer(bytes, 100, TimeUnit.MILLISECONDS)) return true
+                if (queue.offer(bytes, 100, TimeUnit.MILLISECONDS)) {
+                    if (stopped.get() || closing.get()) {
+                        queue.clear()
+                        return false
+                    }
+                    return true
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return false
