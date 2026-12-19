@@ -33,6 +33,9 @@ OSStatus micdrop_macos_create_tap_aggregate(
     AudioObjectID* out_tap,
     AudioObjectID* out_aggregate);
 void micdrop_macos_destroy_tap_aggregate(AudioObjectID tap_id, AudioObjectID aggregate_id);
+void* micdrop_macos_alive_listener_create(AudioObjectID device);
+int micdrop_macos_alive_listener_is_invalidated(void* handle);
+void micdrop_macos_alive_listener_destroy(void* handle);
 }
 
 namespace {
@@ -296,43 +299,12 @@ ResolvedDevice resolve_output_device(
   fail_throw(kErrNotFound, missing_label);
 }
 
-OSStatus on_alive_changed(
-    AudioObjectID inObjectID,
-    UInt32,
-    const AudioObjectPropertyAddress*,
-    void* inClientData) {
-  auto* invalidated = static_cast<std::atomic<bool>*>(inClientData);
-  if (!device_is_alive(inObjectID)) {
-    invalidated->store(true, std::memory_order_release);
-  }
-  return noErr;
-}
-
 struct AliveListener {
-  AudioObjectID device = kAudioObjectUnknown;
-  std::atomic<bool> invalidated{false};
-  bool registered = false;
+  void* handle = nullptr;
 
-  explicit AliveListener(AudioObjectID dev) : device(dev) {
-    AudioObjectPropertyAddress addr{
-        kAudioDevicePropertyDeviceIsAlive,
-        kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain};
-    if (AudioObjectHasProperty(device, &addr)) {
-      if (AudioObjectAddPropertyListener(device, &addr, on_alive_changed, &invalidated) == noErr) {
-        registered = true;
-      }
-    }
-  }
-  ~AliveListener() {
-    if (registered) {
-      AudioObjectPropertyAddress addr{
-          kAudioDevicePropertyDeviceIsAlive,
-          kAudioObjectPropertyScopeGlobal,
-          kAudioObjectPropertyElementMain};
-      AudioObjectRemovePropertyListener(device, &addr, on_alive_changed, &invalidated);
-    }
-  }
+  explicit AliveListener(AudioObjectID dev) : handle(micdrop_macos_alive_listener_create(dev)) {}
+  ~AliveListener() { micdrop_macos_alive_listener_destroy(handle); }
+  bool is_invalidated() const { return micdrop_macos_alive_listener_is_invalidated(handle) != 0; }
   AliveListener(const AliveListener&) = delete;
   AliveListener& operator=(const AliveListener&) = delete;
 };
@@ -651,7 +623,7 @@ int run_macos_capture(
 
     while (true) {
       if (cancel->is_cancelled()) return 2;
-      if (alive.invalidated.load(std::memory_order_acquire) || !device_is_alive(target.id)) {
+      if (alive.is_invalidated() || !device_is_alive(target.id)) {
         fail_throw(kErrFail, "Pinned desktop output endpoint became unavailable");
       }
       if (cb_state.callback_failed.load(std::memory_order_acquire)) {
@@ -1087,7 +1059,7 @@ extern "C" int mdw_bridge_check(
 
     while (state.frames_written.load(std::memory_order_acquire) < state.total_frames) {
       if (cancel->wait_ms(15)) return 2;
-      if (alive.invalidated.load(std::memory_order_acquire) || !device_is_alive(target.id)) {
+      if (alive.is_invalidated() || !device_is_alive(target.id)) {
         fail_throw(kErrFail, "Selected bridge endpoint became unavailable");
       }
       if (state.failed.load(std::memory_order_acquire)) {
@@ -1172,7 +1144,7 @@ extern "C" int mdw_bridge_live(
 
     while (true) {
       if (cancel->wait_ms(20)) return 2;
-      if (alive.invalidated.load(std::memory_order_acquire) || !device_is_alive(target.id)) {
+      if (alive.is_invalidated() || !device_is_alive(target.id)) {
         fail_throw(kErrFail, "Selected microphone cable became unavailable");
       }
       if (state.failed.load(std::memory_order_acquire)) {
