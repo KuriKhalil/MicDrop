@@ -14,12 +14,12 @@ import (
 )
 
 type phoneSettingsEditor struct {
-	key, group, field, lastAck, baselineMessage string
-	session                                     uint64
-	snapshot                                    *phonecontrol.Snapshot
-	indices                                     []int
-	awaiting, stale                             bool
-	queuedAt                                    time.Time
+	key, group, field, lastAck, baselineMessage, errorMessage string
+	session                                                   uint64
+	snapshot                                                  *phonecontrol.Snapshot
+	indices                                                   []int
+	awaiting, stale                                           bool
+	queuedAt                                                  time.Time
 }
 
 func (u *desktopWindow) selectedDeviceKey() string {
@@ -221,6 +221,7 @@ func (u *desktopWindow) loadPhoneSettings(device DeviceConnection) {
 	e.snapshot = phonecontrol.CloneSnapshot(device.Settings)
 	e.session = device.Session
 	e.stale = false
+	e.errorMessage = ""
 	e.lastAck = ""
 	if e.snapshot != nil && e.snapshot.Ack != nil {
 		e.lastAck = e.snapshot.Ack.ID
@@ -363,6 +364,9 @@ func (u *desktopWindow) updatePhoneEditor(state Snapshot) {
 	if e.awaiting && !device.SettingsPending && (device.SettingsMessage != e.baselineMessage || time.Since(e.queuedAt) > 20*time.Second) {
 		e.awaiting = false
 		e.stale = true // An unconfirmed command is never resubmitted automatically.
+		if device.SettingsMessage != "" && device.SettingsMessage != e.baselineMessage {
+			e.errorMessage = device.SettingsMessage
+		}
 	}
 	if available && e.snapshot == nil && !e.awaiting {
 		u.loadPhoneSettings(device) // The first snapshot after the waiting message; no fields were shown.
@@ -377,6 +381,8 @@ func (u *desktopWindow) updatePhoneEditor(state Snapshot) {
 		message = "Enable ‘Allow computer to change phone settings’ on the phone to edit here."
 	case e.awaiting || device.SettingsPending:
 		message = "Waiting for the phone to confirm…"
+	case e.errorMessage != "":
+		message = e.errorMessage
 	case stale:
 		message = "Settings changed or unconfirmed. Reload before making another change."
 	case device.SettingsMessage != "":
@@ -433,9 +439,9 @@ func (u *desktopWindow) applyPhoneSetting() {
 		setText(u.controls[idPhoneSettingsStatus].handle, err.Error())
 		return
 	}
-	device, _ = deviceByKey(u.controller.Snapshot(), e.key)
 	e.awaiting = true
 	e.queuedAt = time.Now()
-	e.baselineMessage = device.SettingsMessage
+	e.errorMessage = ""
+	e.baselineMessage = "Waiting for the phone to confirm…"
 	u.updatePhoneEditor(u.controller.Snapshot())
 }
