@@ -607,8 +607,10 @@ struct mdr_peer : webrtc::PeerConnectionObserver {
         << ",\"bridge_mix_channels\":" << device->BridgeMixChannels()
         << ",\"source_rate_hz\":" << device->SourceRate() << ",\"source_channels\":" << device->SourceChannels()
         << ",\"pcm_frames_sent\":" << device->SentFrames() << ",\"decoded_nonzero_frames\":" << device->ReceivedFrames()
-        << ",\"decoded_distinct_stereo_frames\":" << device->StereoFrames()
-        << ",\"encoder_channels\":" << encoders->channels.load()
+        << ",\"decoded_distinct_stereo_frames\":" << device->StereoFrames();
+    // Only the synthetic phone in the native loopback test needs a playout clock.
+    if (source == 4) out << ",\"headless_playout_frames\":" << device->HeadlessPlayoutFrames();
+    out << ",\"encoder_channels\":" << encoders->channels.load()
         << ",\"encoder_packet_ms_at_creation\":" << encoders->packet_ms.load()
         << ",\"encoder_bitrate_bps_at_creation\":" << encoders->initial_bitrate.load()
         << ",\"route_selection\":" << route << ',' << stats.json << '}';
