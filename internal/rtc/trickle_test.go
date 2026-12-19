@@ -68,6 +68,13 @@ func TestTrickleRejectsStaleConflictingAndUnboundedCandidatesBeforeNativeWork(t 
 	if x.Accept(ICEDelta{Version: 1, Candidates: cs}, func(ICECandidate) error { t.Fatal("direct escaped forced relay"); return nil }) == nil {
 		t.Fatal("relay")
 	}
+	if err := (&ICEExchange{RelayOnly: true}).SetRemote(iceSDP("phone", 1)); err == nil {
+		t.Fatal("direct answer candidate escaped forced relay")
+	}
+	relaySDP := strings.ReplaceAll(iceSDP("phone", 1), "typ host", "typ relay")
+	if err := (&ICEExchange{RelayOnly: true}).SetRemote(relaySDP); err != nil {
+		t.Fatalf("valid relay answer rejected: %v", err)
+	}
 }
 
 func TestTrickleCompletionAndGenerationCannotBeReopened(t *testing.T) {
