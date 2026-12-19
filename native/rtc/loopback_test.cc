@@ -172,6 +172,25 @@ static int DuplexSession() {
   return 0;
 }
 
+// A descheduled receiver can still have pre-mute audio queued after 300 ms
+// of wall time. Measure both the drain and the observation in playout frames.
+template<size_t N>
+static bool WaitForPlayout(mdr_peer* phone, char (&status)[N]) {
+  using namespace std::chrono_literals;
+  const auto from = Number(status, "headless_playout_frames");
+  constexpr uint64_t window_frames = 30 * 480;  // 300 ms at 48 kHz.
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(50ms);
+    if (mdr_status(phone, status, N)) return false;
+    if (Number(status, "headless_playout_frames") >= from + window_frames) return true;
+  }
+  std::printf("Phone1 playout stalled: %llu -> %llu frames\n",
+      static_cast<unsigned long long>(from),
+      static_cast<unsigned long long>(Number(status, "headless_playout_frames")));
+  return false;
+}
+
 static int DesktopMuteAndMultiPeerSession() {
   char error[512]{}, offer[65537]{}, answer[65537]{}, status[4096]{}, s1[4096]{}, s2[4096]{}, p1[4096]{}, p2[4096]{};
   mdr_peer* raw = nullptr;
@@ -209,6 +228,7 @@ static int DesktopMuteAndMultiPeerSession() {
     if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(host2.get(), s2, sizeof(s2)) ||
         mdr_status(phone1.get(), p1, sizeof(p1)) || mdr_status(phone2.get(), p2, sizeof(p2))) return 1;
     if (Number(s1, "packets_sent") > 25 && Number(s2, "packets_sent") > 25 &&
+        Number(p1, "return_packets_received") > 10 && Number(p1, "headless_playout_frames") > 12000 &&
         Number(s1, "return_packets_received") > 10 && Number(s2, "return_packets_received") > 10 &&
         Number(p2, "decoded_distinct_stereo_frames") > 12000) {
       both_connected = true;
@@ -234,18 +254,22 @@ static int DesktopMuteAndMultiPeerSession() {
 
   // Re-deafen phone1 while phone2 stays active; phone1 distinct stereo frames freeze while packets continue.
   if (mdr_desktop_mute(host1.get(), 1, error, sizeof(error))) { std::puts(error); return 1; }
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(phone1.get(), p1, sizeof(p1)) ||
+  if (mdr_status(phone1.get(), p1, sizeof(p1)) || !WaitForPlayout(phone1.get(), p1) ||
+      mdr_status(host1.get(), s1, sizeof(s1)) ||
       mdr_status(phone2.get(), p2, sizeof(p2))) return 1;
   const auto p1_pkts = Number(s1, "packets_sent");
+  const auto p1_received = Number(p1, "return_packets_received");
   const auto p1_stereo = Number(p1, "decoded_distinct_stereo_frames");
   const auto p2_stereo = Number(p2, "decoded_distinct_stereo_frames");
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
-  if (mdr_status(host1.get(), s1, sizeof(s1)) || mdr_status(phone1.get(), p1, sizeof(p1)) ||
+  if (!WaitForPlayout(phone1.get(), p1) || mdr_status(host1.get(), s1, sizeof(s1)) ||
       mdr_status(phone2.get(), p2, sizeof(p2))) return 1;
-  if (Number(s1, "packets_sent") <= p1_pkts ||
+  if (!std::strstr(s1, "\"desktop_muted\":true") || Number(s1, "packets_sent") <= p1_pkts ||
+      Number(p1, "return_packets_received") <= p1_received ||
       Number(p1, "decoded_distinct_stereo_frames") != p1_stereo ||
       Number(p2, "decoded_distinct_stereo_frames") <= p2_stereo) {
+    std::printf("Before observation: sent=%llu received=%llu phone1_stereo=%llu phone2_stereo=%llu\n",
+        static_cast<unsigned long long>(p1_pkts), static_cast<unsigned long long>(p1_received),
+        static_cast<unsigned long long>(p1_stereo), static_cast<unsigned long long>(p2_stereo));
     std::puts(s1); std::puts(p1); std::puts(p2);
     std::puts("Live deafen did not freeze phone1 audio while keeping cadence and phone2 active");
     return 1;

@@ -202,16 +202,20 @@ func (c ICEConfiguration) Validate(now time.Time, force bool) error {
 
 // Listen presents outbound rendezvous streams to the existing paired TLS/HTTP
 // server. No inbound firewall opening or change to audio authorization occurs.
+// Closing the listener stops accepting new tunnels without aborting already
+// accepted connections (which remain bounded by ctx), so http.Server.Shutdown
+// can flush in-flight responses cleanly.
 func Listen(ctx context.Context, c RemoteConfig, client *http.Client) (net.Listener, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	return &remoteListener{ctx: ctx, cancel: cancel, config: c, client: client, slots: make(chan struct{}, MaxConnectionsPerRole), minPollWait: 5 * time.Second}, nil
+	acceptCtx, cancel := context.WithCancel(ctx)
+	return &remoteListener{connCtx: ctx, acceptCtx: acceptCtx, cancel: cancel, config: c, client: client, slots: make(chan struct{}, MaxConnectionsPerRole), minPollWait: 5 * time.Second}, nil
 }
 
 type remoteListener struct {
-	ctx         context.Context
+	connCtx     context.Context
+	acceptCtx   context.Context
 	cancel      context.CancelFunc
 	config      RemoteConfig
 	client      *http.Client
@@ -222,16 +226,16 @@ type remoteListener struct {
 func (l *remoteListener) Accept() (net.Conn, error) {
 	select {
 	case l.slots <- struct{}{}:
-	case <-l.ctx.Done():
+	case <-l.acceptCtx.Done():
 		return nil, net.ErrClosed
 	}
 	delay := time.Second
 	for {
-		c, err := Dial(l.ctx, l.config.URL, l.config.HostToken, l.client)
+		c, err := dial(l.acceptCtx, l.connCtx, l.config.URL, l.config.HostToken, l.client)
 		if err == nil {
 			return &leasedConn{Conn: c, release: func() { <-l.slots }}, nil
 		}
-		if l.ctx.Err() != nil {
+		if l.acceptCtx.Err() != nil {
 			<-l.slots
 			return nil, net.ErrClosed
 		}
@@ -243,7 +247,7 @@ func (l *remoteListener) Accept() (net.Conn, error) {
 		timer := time.NewTimer(delay)
 		select {
 		case <-timer.C:
-		case <-l.ctx.Done():
+		case <-l.acceptCtx.Done():
 			timer.Stop()
 			<-l.slots
 			return nil, net.ErrClosed

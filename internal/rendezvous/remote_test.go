@@ -277,6 +277,96 @@ func TestOutboundListenerRedialsImmediatelyAfterNormalPollExpiration(t *testing.
 	awaitEmpty(t, service)
 }
 
+func TestRemoteListenerShutdownLetsInFlightResponseFlush(t *testing.T) {
+	c := testConfig()
+	service, relay := testService(t, c, nil)
+	connCtx, cancelConns := context.WithCancel(context.Background())
+	defer cancelConns()
+	listener, err := Listen(connCtx, remoteFixture(c, relay.URL), relay.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, phone := cert(t), cert(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(host.Leaf)
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{host}, ClientAuth: tls.RequireAnyClientCert}
+
+	entered, flush := make(chan struct{}), make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "11")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+		close(entered)
+		<-flush
+	}), ReadHeaderTimeout: time.Second}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- server.Serve(tls.NewListener(listener, tlsCfg)) }()
+
+	clientResult := make(chan string, 1)
+	go func() {
+		raw, err := Dial(connCtx, relay.URL, c.Routes[0].ClientToken, relay.Client())
+		if err != nil {
+			clientResult <- "dial:" + err.Error()
+			return
+		}
+		client := tls.Client(raw, &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: "paired.test", Certificates: []tls.Certificate{phone}})
+		defer client.Close()
+		client.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := io.WriteString(client, "POST /stop HTTP/1.0\r\nHost: paired.test\r\nConnection: close\r\n\r\n"); err != nil {
+			clientResult <- "write:" + err.Error()
+			return
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(client), nil)
+		if err != nil {
+			clientResult <- "read:" + err.Error()
+			return
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			clientResult <- "body:" + err.Error()
+			return
+		}
+		clientResult <- string(body)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(flush)
+		t.Fatal("handler did not start")
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		shutdownDone <- server.Shutdown(sctx)
+	}()
+	// Wait for Serve() to exit (confirming listener.Close() has already been called by Shutdown).
+	select {
+	case <-serveDone:
+	case <-time.After(2 * time.Second):
+		close(flush)
+		t.Fatal("server.Serve did not exit after Shutdown closed listener")
+	}
+	close(flush)
+
+	select {
+	case got := <-clientResult:
+		if got != `{"ok":true}` {
+			t.Fatalf("in-flight remote response was aborted during Shutdown: %s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("remote response timed out")
+	}
+	if err := <-shutdownDone; err != nil {
+		t.Fatalf("server.Shutdown failed: %v", err)
+	}
+	cancelConns()
+	awaitEmpty(t, service)
+}
+
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

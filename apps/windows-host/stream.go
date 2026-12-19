@@ -128,8 +128,9 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 	outputMu := &sync.Mutex{}
 	stdout = &lockedWriter{mu: outputMu, writer: stdout}
 	stderr = &lockedWriter{mu: outputMu, writer: stderr}
-	streamContext, cancelStream := context.WithCancel(ctx)
+	streamContext, cancelStream := context.WithCancel(context.Background())
 	defer cancelStream()
+	var stopping atomic.Bool
 	reason := "host_stopped"
 	now := time.Now()
 	var manager *pairing.Manager
@@ -204,6 +205,10 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 			fmt.Fprintln(stderr, message)
 			ui.emit(desktop.Event{Kind: "message", Message: message})
 		})
+		defer func() {
+			cancelStream()
+			retention.Wait()
+		}()
 	}
 	var desktopSession atomic.Uint64
 	makeFactory := func(microphone, duplex bool) session.Factory {
@@ -276,7 +281,7 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 				}
 				// A session can finish while the entire host is stopping. Expiry
 				// closes the session inside Check, before the main loop returns.
-				if streamContext.Err() == nil && (*paired || time.Now().Before(expires)) {
+				if !stopping.Load() && streamContext.Err() == nil && (*paired || time.Now().Before(expires)) {
 					if *paired {
 						fmt.Fprintln(stdout, "Waiting for a paired phone to reconnect.")
 					} else {
@@ -307,7 +312,7 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 			}
 			if openErr == nil && iceCache != nil {
 				openErr = rtc.SetICEProvider(peer, remoteICEProvider(remoteConfig.ForceRelay, func() (rendezvous.ICEConfiguration, error) {
-					return iceCache.Get(streamContext)
+					return iceCache.Get(ctx)
 				}))
 			}
 			resources.Peer = peer
@@ -356,27 +361,44 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 	}
 	server := streamServer(control, config, !*remote)
 	servers := []*http.Server{server}
-	done := make(chan error, 2)
-	serve := func(server *http.Server, listener net.Listener) {
+	done := make(chan error, 1)
+	serve := func(server *http.Server, listener net.Listener, required bool) {
 		go func() {
 			err := server.Serve(tls.NewListener(listener, server.TLSConfig))
-			cancelStream()
-			done <- err
+			if required {
+				done <- err
+				return
+			}
+			if !stopping.Load() && ctx.Err() == nil {
+				fmt.Fprintln(stderr, "Direct LAN signaling stopped; remote rendezvous remains available.")
+			}
 		}()
 	}
-	serve(server, listener)
+	serve(server, listener, true)
 	if localListener != nil {
 		localServer := streamServer(control, config, true)
 		servers = append(servers, localServer)
-		serve(localServer, localListener)
+		serve(localServer, localListener, false)
 	}
+	type watchdogResult struct {
+		statuses []session.SessionStatus
+		phones   map[uint64]session.PhoneStatus
+		err      error
+	}
+	watchdogCh := make(chan watchdogResult, 1)
+	watchdogRunning := false
 	var advertisement *discovery.Advertisement
 	defer func() {
-		cancelStream()
+		stopping.Store(true)
 		shutdownStreams(servers, func() {
 			control.Close(reason)
 			advertisement.Close()
 		})
+		cancelStream()
+		retention.Wait()
+		if watchdogRunning {
+			<-watchdogCh
+		}
 		fmt.Fprintln(stdout, "Stopped.")
 	}()
 	var commands <-chan string
@@ -403,7 +425,7 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 			}
 		}
 		if ui == nil {
-			commands = pairingCommands(streamContext, os.Stdin)
+			commands = pairingCommands(ctx, os.Stdin)
 		}
 	} else {
 		invitation := session.Invitation{Host: ip.String(), Port: *port, Fingerprint: fingerprint, Token: secret, ExpiresAt: expires.Unix()}
@@ -426,13 +448,6 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 		ui.emit(desktop.Event{Kind: "ready", Message: message})
 		ui.phones(manager)
 	}
-	type watchdogResult struct {
-		statuses []session.SessionStatus
-		phones   map[uint64]session.PhoneStatus
-		err      error
-	}
-	watchdogCh := make(chan watchdogResult, 1)
-	watchdogRunning := false
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -442,13 +457,13 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 				desktopCommands = nil
 				continue
 			}
-			if streamContext.Err() == nil {
+			if !stopping.Load() && ctx.Err() == nil {
 				ui.command(command, manager, control, ip.String(), *port, formatInvitation)
 			}
 		case line, ok := <-commands:
 			if !ok {
 				commands = nil
-				if streamContext.Err() == nil {
+				if !stopping.Load() && ctx.Err() == nil {
 					fmt.Fprintln(stdout, "Console input closed; local approval commands are unavailable.")
 				}
 				continue
@@ -459,6 +474,9 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 		case <-ctx.Done():
 			return 0
 		case <-done:
+			if ctx.Err() != nil {
+				return 0
+			}
 			reason = "listener_stopped"
 			fmt.Fprintln(stderr, "Control listener stopped")
 			return 1

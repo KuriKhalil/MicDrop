@@ -2,6 +2,8 @@
 #include "route_selection.h"
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <locale>
 #include <memory>
 
 namespace {
@@ -98,6 +100,17 @@ int main() {
   Check(routes.Observe("private-restart", 1, true, true).find("\"observed_switches\":1") != std::string::npos);
   Check(routes.Observe("private-later", 1, true, true).find("\"observed_switches\":2") != std::string::npos);
   Check(micdrop::SelectedMediaTransport(*webrtc::RTCStatsReport::Create(now)).local == "unavailable");
+  // Locale-independent JSON double formatting (immune to GTK LC_NUMERIC changes and non-finite values).
+  struct CommaPunct : std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+  };
+  const std::locale previous_locale = std::locale::global(std::locale(std::locale::classic(), new CommaPunct()));
+  Check(micdrop::FormatJsonDouble(std::nullopt) == "null");
+  Check(micdrop::FormatJsonDouble(std::numeric_limits<double>::quiet_NaN()) == "null");
+  Check(micdrop::FormatJsonDouble(std::numeric_limits<double>::infinity()) == "null");
+  Check(micdrop::FormatJsonDouble(-std::numeric_limits<double>::infinity()) == "null");
+  Check(micdrop::FormatJsonDouble(128000.25) == "128000.250000");
+  std::locale::global(previous_locale);
   for (bool sending : {false, true}) for (const auto* hop : {"udp", "tcp", "tls"}) SelectedPair(sending, hop);
   std::puts("Selected audio pair, TURN hop, unknowns and privacy contracts passed");
 }

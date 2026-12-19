@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -451,4 +452,183 @@ func TestPairedHostIsolatesUnauthenticatedAndContendingRequestBudgets(t *testing
 	if stop := call("POST", "/stop", "phone-a", offer.Session, `{}`); stop.Code != 200 {
 		t.Fatalf("active session stop starved: %d", stop.Code)
 	}
+}
+
+func TestHostOfferExpiryDuringFactoryReleasesResources(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Now()
+	p := &cyclePeer{}
+	ended := make(chan string, 1)
+	dir := t.TempDir()
+	var logPath string
+	h := NewHost(reusableToken, now.Add(time.Minute), func(at time.Time, _ OfferOptions) (Resources, error) {
+		l, path, err := diagnostics.CreateInDirectory(dir, diagnostics.DesktopCapture, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logPath = path
+		// Advance host clock past expiry while factory is running.
+		mu.Lock()
+		now = now.Add(2 * time.Minute)
+		mu.Unlock()
+		return Resources{Peer: p, Log: l, End: func(reason string, _ error, _ *rtc.Status) { ended <- reason }}, nil
+	})
+	h.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+
+	w := hostCall(h, "POST", "/offer", reusableToken, `{"version":2}`)
+	if w.Code != 410 {
+		t.Fatalf("expected 410 for offer expiring during factory, got %d (%s)", w.Code, w.Body.String())
+	}
+	select {
+	case reason := <-ended:
+		if reason != "invitation_expired" {
+			t.Fatalf("expected invitation_expired, got %q", reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expired in-flight offer leaked resources and never finished")
+	}
+	h.Close("test")
+	if p.closes.Load() != 1 || p.offers != 0 {
+		t.Fatalf("expected peer closed once without offer, closes=%d offers=%d", p.closes.Load(), p.offers)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(data), `"reason":"invitation_expired"`) {
+		t.Fatalf("expected finalized log with invitation_expired, err=%v", err)
+	}
+}
+
+type failingDesktopPeer struct {
+	cyclePeer
+	muteCalls atomic.Int32
+}
+
+func (p *failingDesktopPeer) SetDesktopMuted(bool) error {
+	p.muteCalls.Add(1)
+	return errors.New("desktop audio failed")
+}
+
+func TestCancelledOfferNotPublishedToHostMuteAndRepeatClosePreservesReason(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	ended := make(chan string, 1)
+	p := &failingDesktopPeer{}
+	h, err := NewPairedHost(budgetAuthority{}, func(time.Time, OfferOptions) (Resources, error) {
+		close(entered)
+		<-release
+		return Resources{Peer: p, End: func(reason string, _ error, _ *rtc.Status) { ended <- reason }}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close("test")
+
+	nonce := strings.Repeat("A", 43)
+	offerDone := make(chan int, 1)
+	go func() {
+		r := httptest.NewRequest("POST", "https://192.168.1.2/offer", strings.NewReader(`{"version":3}`))
+		r.Header.Set("X-Test-Client", "phone-a")
+		r.Header.Set(offerAttemptHeader, nonce)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		offerDone <- w.Code
+	}()
+	<-entered
+
+	// Cancel offer while factory is blocked.
+	cancelReq := httptest.NewRequest("POST", "https://192.168.1.2/cancel-offer", strings.NewReader(`{"version":3}`))
+	cancelReq.Header.Set("X-Test-Client", "phone-a")
+	cancelReq.Header.Set(offerAttemptHeader, nonce)
+	cw := httptest.NewRecorder()
+	h.ServeHTTP(cw, cancelReq)
+	if cw.Code != 200 {
+		t.Fatalf("cancel-offer failed: %d", cw.Code)
+	}
+
+	close(release)
+	if code := <-offerDone; code != 410 {
+		t.Fatalf("expected 410 for cancelled offer, got %d", code)
+	}
+	// Concurrent SetHostAudioMute must never touch the cancelled peer or overwrite its end reason.
+	_ = h.SetHostAudioMute("phone-a", false, true)
+	select {
+	case reason := <-ended:
+		if reason != "offer_cancelled" {
+			t.Fatalf("expected offer_cancelled, got %q", reason)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled offer never finished")
+	}
+	if p.muteCalls.Load() != 0 {
+		t.Fatalf("SetHostAudioMute touched a cancelled peer (%d calls)", p.muteCalls.Load())
+	}
+
+	// Repeat Host.Close must preserve the first close reason.
+	endReason := make(chan string, 1)
+	h2 := NewHost(reusableToken, time.Now().Add(time.Hour), func(time.Time, OfferOptions) (Resources, error) {
+		return Resources{Peer: &cyclePeer{}, End: func(reason string, _ error, _ *rtc.Status) { endReason <- reason }}, nil
+	})
+	_, _ = hostClaim(t, h2)
+	h2.Close("first_reason")
+	h2.Close("second_reason")
+	if got := <-endReason; got != "first_reason" {
+		t.Fatalf("repeat Close overwrote reason: got %q", got)
+	}
+}
+
+type blockingCheckAuthority struct {
+	budgetAuthority
+	blockAllowed atomic.Bool
+	entered      chan struct{}
+	release      chan struct{}
+}
+
+func (a *blockingCheckAuthority) Allowed(key string) bool {
+	if a.blockAllowed.CompareAndSwap(true, false) {
+		close(a.entered)
+		<-a.release
+	}
+	return a.budgetAuthority.Allowed(key)
+}
+
+func TestHostCloseWaitsForInFlightCheckAll(t *testing.T) {
+	auth := &blockingCheckAuthority{entered: make(chan struct{}), release: make(chan struct{})}
+	h, err := NewPairedHost(auth, func(time.Time, OfferOptions) (Resources, error) {
+		return Resources{Peer: &cyclePeer{fakePeer: fakePeer{status: rtc.Status{State: "connected"}}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "https://192.168.1.2/offer", strings.NewReader(`{"version":3}`))
+	r.Header.Set("X-Test-Client", "phone-a")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("offer failed: %d", w.Code)
+	}
+
+	auth.blockAllowed.Store(true)
+	checkDone := make(chan struct{})
+	go func() {
+		defer close(checkDone)
+		_, _ = h.CheckAll()
+	}()
+	<-auth.entered
+
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		h.Close("shutdown")
+	}()
+	select {
+	case <-closeDone:
+		t.Fatal("Host.Close returned while CheckAll was still running")
+	case <-time.After(40 * time.Millisecond):
+	}
+	close(auth.release)
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Host.Close deadlocked waiting for CheckAll")
+	}
+	<-checkDone
 }
