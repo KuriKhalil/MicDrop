@@ -368,7 +368,7 @@ func (h *Host) offer(w http.ResponseWriter, r *http.Request, client string) {
 	if reason := s.EndReason(); reason != "" {
 		h.finish(current, reason)
 	} else if !s.claimedSession() {
-		reason := "offer_rejected"
+		reason := "offer_failed"
 		if !h.now().Before(h.expires) {
 			reason = "invitation_expired"
 		}
