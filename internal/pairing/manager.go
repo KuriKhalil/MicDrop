@@ -266,37 +266,47 @@ func (m *Manager) Enrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.broken {
+		m.mu.Unlock()
 		http.Error(w, "Pairing unavailable", 503)
 		return
 	}
 	for _, g := range m.state.Grants {
 		if g.Fingerprint == key && subtle.ConstantTimeCompare([]byte(g.Receipt), []byte(digest(req.Secret))) == 1 {
+			m.mu.Unlock()
 			pairResponse(w, "approved", "")
 			return
 		}
 	}
 	if !m.live() || subtle.ConstantTimeCompare([]byte(req.Secret), []byte(m.window.Secret)) != 1 {
+		m.mu.Unlock()
 		http.Error(w, "Enrollment unavailable", 410)
 		return
 	}
 	if m.pending != nil && m.pending.Fingerprint != key {
+		m.mu.Unlock()
 		http.Error(w, "Another request awaits approval", 409)
 		return
 	}
+	var notify func(Pending)
+	var pending Pending
 	if m.pending == nil {
 		var id [6]byte
 		if _, err := rand.Read(id[:]); err != nil {
+			m.mu.Unlock()
 			http.Error(w, "Pairing unavailable", 503)
 			return
 		}
 		m.pending = &Pending{hex.EncodeToString(id[:]), key, req.Label}
-		if m.onPending != nil {
-			m.onPending(*m.pending)
-		}
+		notify = m.onPending
+		pending = *m.pending
 	}
-	pairResponse(w, "pending", m.pending.ID)
+	pendingID := m.pending.ID
+	m.mu.Unlock()
+	if notify != nil {
+		notify(pending)
+	}
+	pairResponse(w, "pending", pendingID)
 }
 func pairResponse(w http.ResponseWriter, state, id string) {
 	w.Header().Set("Content-Type", "application/json")

@@ -502,6 +502,12 @@ func (s *Server) EndReason() string {
 	return s.endReason
 }
 
+func (s *Server) claimedSession() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.claimed
+}
+
 func (s *Server) hasSession(auth string) bool {
 	tok := s.activeSession.Load()
 	return tok != nil && equalToken(auth, *tok)
