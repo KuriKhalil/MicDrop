@@ -187,6 +187,20 @@ func (x *ICEExchange) Observe(sdp string, complete bool) error {
 	return nil
 }
 
+func (x *ICEExchange) SetRemote(sdp string) error {
+	sections, candidates, err := ParseICE(sdp)
+	if err != nil {
+		return err
+	}
+	for _, c := range candidates {
+		if !c.Valid(sections, x.RelayOnly) {
+			return errors.New("invalid ICE answer")
+		}
+	}
+	x.RemoteSections = sections
+	return nil
+}
+
 func sameSections(a, b []ICESection) bool {
 	if len(a) != len(b) {
 		return false

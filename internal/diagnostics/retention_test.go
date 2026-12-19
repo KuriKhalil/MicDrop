@@ -86,9 +86,12 @@ func TestRetentionUnlimitedAndCancellationDoNotDelete(t *testing.T) {
 	r := NewRetention(workerCtx, dir, 1, func(err error) { warned <- err })
 	workerCancel()
 	r.Request()
+	r.Wait()
 	select {
 	case err := <-warned:
 		t.Fatalf("shutdown cancellation triggered false warning: %v", err)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
+	var nilRetention *Retention
+	nilRetention.Wait()
 }

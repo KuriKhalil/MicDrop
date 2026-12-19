@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -298,20 +299,31 @@ func replaceSettings(from, to string) error {
 
 const startupKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
-func startupCommand() (string, error) {
+func startupExecutablePath() (string, error) {
 	path, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
+	return filepath.Abs(path)
+}
+func startupCommandFor(path string) (string, error) {
 	command := syscall.EscapeArg(path) + " desktop --background"
 	if len(utf16.Encode([]rune(command))) > 260 {
 		return "", errors.New("the app path is too long for Windows startup; move the complete application folder to a shorter path")
 	}
 	return command, nil
+}
+func startupCommandMatches(value, path string) bool {
+	quoted := `"` + path + `" desktop --background`
+	escaped := syscall.EscapeArg(path) + " desktop --background"
+	return strings.EqualFold(value, quoted) || strings.EqualFold(value, escaped)
+}
+func startupCommand() (string, error) {
+	path, err := startupExecutablePath()
+	if err != nil {
+		return "", err
+	}
+	return startupCommandFor(path)
 }
 func startupEnabled() (bool, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, startupKey, registry.QUERY_VALUE)
@@ -329,8 +341,14 @@ func startupEnabled() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	current, err := startupCommand()
-	return value == current, err
+	path, err := startupExecutablePath()
+	if err != nil {
+		return false, err
+	}
+	if _, err := startupCommandFor(path); err != nil {
+		return false, err
+	}
+	return startupCommandMatches(value, path), nil
 }
 func setStartup(yes bool) error {
 	command, err := startupCommand()
