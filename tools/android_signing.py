@@ -294,10 +294,15 @@ def _jar_signer_sha256(archive_path):
     pem_out = command(["keytool", "-printcert", "-jarfile", str(archive_path), "-rfc"]).decode(
         "utf-8", errors="replace"
     )
-    match = PEM_CERT_RE.search(pem_out)
-    if not match:
+    signer_headers = re.findall(r"^Signer #\d+:", pem_out, re.MULTILINE)
+    if len(signer_headers) > 1:
+        raise RuntimeError("Android App Bundle must have exactly one signer")
+    matches = PEM_CERT_RE.findall(pem_out)
+    if not matches:
         raise RuntimeError("Could not extract signing certificate from Android App Bundle")
-    der = base64.b64decode("".join(match.group(1).split()), validate=True)
+    if not signer_headers and len(matches) != 1:
+        raise RuntimeError("Android App Bundle must have exactly one signing certificate")
+    der = base64.b64decode("".join(matches[0].split()), validate=True)
     return hashlib.sha256(der).hexdigest()
 
 
@@ -313,6 +318,12 @@ def verify_aab(aab_path, expected_sha256=None):
         names = set(bundle.namelist())
         if "BundleConfig.pb" not in names or "base/manifest/AndroidManifest.xml" not in names:
             raise ValueError("Android App Bundle is missing BundleConfig.pb or base/manifest/AndroidManifest.xml")
+        sf_files = [
+            name for name in names
+            if name.startswith("META-INF/") and name.upper().endswith(".SF") and "/" not in name[len("META-INF/"):]
+        ]
+        if len(sf_files) != 1:
+            raise RuntimeError("Android App Bundle must have exactly one signer")
 
         manifest_bytes = bundle.read("base/manifest/AndroidManifest.xml")
         if b"com.maskarauder.micdrop" not in manifest_bytes:
