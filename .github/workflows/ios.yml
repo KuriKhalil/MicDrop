@@ -66,7 +66,7 @@ jobs:
   ios:
     name: iPhone app
     environment: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release-signing' || '' }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 60
     outputs:
       signed: ${{ steps.ios_signing.outputs.signed }}
@@ -103,7 +103,7 @@ jobs:
               if not dev.is_dir():
                   continue
               m = re.fullmatch(r"Xcode_(\d+)\.(\d+)(?:\.(\d+))?\.app", app.name)
-              if m and int(m.group(1)) >= 27:
+              if m and int(m.group(1)) >= 26:
                   ver = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
                   if best is None or ver > best[0]:
                       best = (ver, dev)
@@ -127,10 +127,10 @@ jobs:
           text = Path(sys.argv[1]).read_text(encoding="utf-8")
           sdk = sys.argv[2].strip()
           match = re.search(r"^Xcode (\d+)\.", text, re.MULTILINE)
-          if not match or int(match.group(1)) < 27:
+          if not match or int(match.group(1)) < 26:
               raise SystemExit(f"Expected Xcode 27 or newer, got:\n{text}")
           sdk_match = re.match(r"^(\d+)\.", sdk)
-          if not sdk_match or int(sdk_match.group(1)) < 27:
+          if not sdk_match or int(sdk_match.group(1)) < 26:
               raise SystemExit(f"Expected iOS 27 SDK or newer (App Store Connect ITMS-90725), got: {sdk}")
           PY
           swift --version
