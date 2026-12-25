@@ -118,7 +118,7 @@ final class NowPlayingPublisher {
             contentIdentifier: "live/\(token)")
     }
 
-    /// visible while `view.ownsSession`, phase ∉ {idle, stopping, ended} and the plan is not mixable (mic-only with a
+    /// visible while `view.ownsSession`, phase ∉ {idle, stopping, ended} and the plan is not mixable (any
     /// non-Bluetooth input is mixable). Title per mode (`MicDrop desktop audio + microphone` / `MicDrop microphone`,
     /// supplied by the caller), artist = `detail`, album = phase label, rate 1 while live (connecting, playing,
     /// recovering, route recovering, switching), else 0.
@@ -126,7 +126,7 @@ final class NowPlayingPublisher {
         guard view.ownsSession, view.mode != .playback else { return nil }
         let phase = view.session.phase
         guard phase != .idle, phase != .stopping, phase != .ended else { return nil }
-        let mixable = view.mode == .microphone && !view.input.isBluetooth
+        let mixable = !view.input.isBluetooth
         guard !mixable else { return nil }
         let live: Set<SessionPhase> = [.connecting, .playing, .recovering, .routeRecovering, .switching]
         return Card(

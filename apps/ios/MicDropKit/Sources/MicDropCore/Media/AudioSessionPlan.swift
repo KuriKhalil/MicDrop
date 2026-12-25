@@ -42,7 +42,7 @@ public struct AudioSessionPlan: Equatable, Sendable {
         public let rawValue: UInt
         public init(rawValue: UInt) { self.rawValue = rawValue }
 
-        /// `.mixWithOthers` (0x1): microphone-only non-Bluetooth row only.
+        /// `.mixWithOthers` (0x1): every non-Bluetooth-microphone row, so other apps keep playing.
         public static let mixWithOthers = CategoryOptions(rawValue: 0x1)
         /// `.allowBluetooth` (0x4), named `.allowBluetoothHFP` in the iOS 26 SDK (same bit).
         /// Bluetooth HFP rows only.
@@ -66,8 +66,10 @@ public struct AudioSessionPlan: Equatable, Sendable {
     public static let preferredIOBufferDuration: Double = 0.01
     /// Mono capture (`setUseStereoInput(false)`, `StreamReceiver.kt:401`).
     public static let preferredInputNumberOfChannels = 1
-    /// Options of the non-mixable playAndRecord media-output rows (duplex non-Bluetooth, fallback).
-    public static let mediaOutputOptions: CategoryOptions = [.allowBluetoothA2DP, .allowAirPlay, .defaultToSpeaker]
+    /// Options of the mixable playAndRecord media-output rows (duplex non-Bluetooth, fallback).
+    public static let mediaOutputOptions: CategoryOptions = [
+        .mixWithOthers, .allowBluetoothA2DP, .allowAirPlay, .defaultToSpeaker,
+    ]
 
     // MARK: - Stored row values
 
@@ -130,7 +132,7 @@ public struct AudioSessionPlan: Equatable, Sendable {
 
     // MARK: - Derived values
 
-    /// only the microphone-only non-Bluetooth row. Mixable sessions get no Now Playing presence.
+    /// every row except the Bluetooth HFP ones and local tools. Mixable sessions get no Now Playing presence.
     public var mixable: Bool { return options.contains(.mixWithOthers) }
     /// spelling of `initializesInput`.
     public var requestsInput: Bool { return initializesInput }
@@ -163,7 +165,7 @@ public struct AudioSessionPlan: Equatable, Sendable {
     /// `effective(mode:input:)` is applied here and is idempotent. Rows (category / mode / options / ADM / playout
     /// channels / mixable / input):
     ///
-    /// - playback, any input: `.playback` / `.default` / `[]` / stereo RemoteIO / 2 / no /
+    /// - playback, any input: `.playback` / `.default` / `[.mixWithOthers]` / stereo RemoteIO / 2 / yes /
     ///   never.
     /// - microphone, built-in/wired/USB: `.playAndRecord` / `.default` /
     ///   `[.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]` / stereo RemoteIO / n/a / yes /
@@ -171,9 +173,9 @@ public struct AudioSessionPlan: Equatable, Sendable {
     /// - microphone, Bluetooth: `.playAndRecord` / `.voiceChat` / `[.allowBluetooth]` / VPIO / 1 /
     ///   no / yes.
     /// - duplex, built-in/wired/USB, effective echo cancellation off: `.playAndRecord` / `.default` /
-    ///   `mediaOutputOptions` / stereo RemoteIO / 2 / no / yes.
+    ///   `mediaOutputOptions` / stereo RemoteIO / 2 / yes / yes.
     /// - duplex, built-in/wired/USB, effective echo cancellation on: `.playAndRecord` / `.default` /
-    ///   `mediaOutputOptions` / VPIO / 1 / no / yes.
+    ///   `mediaOutputOptions` / VPIO / 1 / yes / yes.
     /// - duplex, Bluetooth: `.playAndRecord` / `.voiceChat` / `[.allowBluetooth]` / VPIO / 1 / no /
     ///   yes.
     ///
@@ -239,7 +241,7 @@ public struct AudioSessionPlan: Equatable, Sendable {
             echoCancellation: effective.echoCancellation, noiseReduction: effective.noiseReduction)
     }
 
-    /// The playback row: `.playback` / `.default` / `[]` (non-mixable, interrupts others = Android `AUDIOFOCUS_GAIN`),
+    /// The playback row: `.playback` / `.default` / `[.mixWithOthers]` (plays alongside other apps),
     /// stereo RemoteIO, 2 playout channels, never `initializeInput`. With `playAndRecordFallback` (only if device
     /// testing shows `configureWebRTCSession` failing with "No audio input path"): `.playAndRecord` +
     /// `mediaOutputOptions`, input still off.
@@ -248,7 +250,7 @@ public struct AudioSessionPlan: Equatable, Sendable {
             streamMode: .playback,
             category: playAndRecordFallback ? .playAndRecord : .playback,
             mode: .default,
-            options: playAndRecordFallback ? mediaOutputOptions : [],
+            options: playAndRecordFallback ? mediaOutputOptions : [.mixWithOthers],
             profile: .stereoRemoteIO,
             sampleRate: preferredSampleRate, ioBufferDuration: preferredIOBufferDuration,
             inputNumberOfChannels: preferredInputNumberOfChannels,
