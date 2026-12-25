@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/maskarauder/MicDrop/internal/localnet"
 )
 
 // DeviceAudioState stores independent server-side mute/deafen flags for one paired phone.
@@ -141,7 +143,7 @@ func (s Settings) Validate() error {
 	}
 	if s.AddressHint != "" {
 		ip := net.ParseIP(s.AddressHint)
-		if ip == nil || ip.To4() == nil || !ip.IsPrivate() {
+		if !localnet.IsHostAddress(ip) {
 			return errors.New("select a private IPv4 network address")
 		}
 	}
@@ -242,7 +244,7 @@ func Networks() ([]Network, error) {
 		}
 		for _, address := range addresses {
 			ip, _, err := net.ParseCIDR(address.String())
-			if err == nil && ip.To4() != nil && ip.IsPrivate() {
+			if err == nil && localnet.IsHostAddress(ip) {
 				result = append(result, Network{adapter.Name, ip.String()})
 			}
 		}

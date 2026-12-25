@@ -18,6 +18,7 @@ import (
 	"github.com/maskarauder/MicDrop/internal/desktop"
 	"github.com/maskarauder/MicDrop/internal/diagnostics"
 	"github.com/maskarauder/MicDrop/internal/discovery"
+	"github.com/maskarauder/MicDrop/internal/localnet"
 	"github.com/maskarauder/MicDrop/internal/pairing"
 	"github.com/maskarauder/MicDrop/internal/rendezvous"
 	"github.com/maskarauder/MicDrop/internal/rtc"
@@ -76,7 +77,7 @@ func runStreamControlled(ctx context.Context, args []string, stdout, stderr io.W
 		fmt.Fprintln(stderr, "--log was replaced by --log-dir: each session now gets its own unique file")
 		return 2
 	}
-	if flags.NArg() != 0 || ip == nil || ip.To4() == nil || !ip.IsPrivate() || *port < 1 || *port > 65535 {
+	if flags.NArg() != 0 || !localnet.IsHostAddress(ip) || *port < 1 || *port > 65535 {
 		fmt.Fprintln(stderr, "stream requires --host <this PC's private LAN IPv4 address> and a valid --port")
 		return 2
 	}

@@ -16,6 +16,8 @@ import (
 	"math/big"
 	"net"
 	"time"
+
+	"github.com/maskarauder/MicDrop/internal/localnet"
 )
 
 var (
@@ -77,7 +79,7 @@ func (i *Identity) GoString() string             { return i.String() }
 // Certificate proves that a reloaded key can sign a fresh TLS certificate for
 // the current address. Paired v3 clients pin its public key, not the leaf bytes.
 func (i *Identity) Certificate(ip net.IP, now time.Time) (tls.Certificate, error) {
-	if ip == nil || ip.To4() == nil || !ip.IsPrivate() {
+	if !localnet.IsHostAddress(ip) {
 		return tls.Certificate{}, errors.New("a private IPv4 address is required")
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))

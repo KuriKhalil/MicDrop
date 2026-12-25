@@ -67,7 +67,7 @@ public enum DiscoveryRecord {
         var seen = Set<String>()
         var hosts: [DiscoveredHost] = []
         for address in addresses.prefix(maxAddressesConsidered) where seen.insert(address).inserted {
-            guard (try? LANEndpoint(host: address, port: port)) != nil else { continue }
+            guard let endpoint = try? LANEndpoint(host: address, port: port), !endpoint.host.isOverlay else { continue }
             hosts.append(DiscoveredHost(host: address, port: port, keyHint: key))
             if hosts.count == maxAddressesPerService { break }
         }

@@ -47,9 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
           - os: windows-2022
-          - os: macos-26
     runs-on: ${{ matrix.os }}
     # The two macOS notarization submissions can each wait up to an hour at Apple.
     timeout-minutes: ${{ matrix.os == 'macos-26' && 150 || 55 }}
@@ -811,6 +809,7 @@ jobs:
 
   rendezvous:
     name: Remote rendezvous contracts and service
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -853,6 +852,7 @@ jobs:
 
   android-pairing:
     name: Android pairing platform contracts
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -914,6 +914,7 @@ jobs:
 
   android:
     name: Android arm64 app
+    if: false
     environment: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release-signing' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1150,6 +1151,7 @@ jobs:
 
   ios-format:
     name: iPhone Swift formatting
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

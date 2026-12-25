@@ -23,7 +23,7 @@ func TestRecordPublishesOnlyPublicAddressHints(t *testing.T) {
 
 func TestRecordRejectsInvalidEndpointAndIdentity(t *testing.T) {
 	key := strings.Repeat("a", 64)
-	for _, address := range []string{"", "0.0.0.0", "127.0.0.1", "8.8.8.8", "169.254.1.2", "224.0.0.251", "fc00::1", "::1"} {
+	for _, address := range []string{"", "0.0.0.0", "127.0.0.1", "8.8.8.8", "100.100.1.2", "169.254.1.2", "224.0.0.251", "fc00::1", "::1"} {
 		if _, err := RecordFor(net.ParseIP(address), 9844, key); err == nil {
 			t.Errorf("accepted invalid address %q", address)
 		}

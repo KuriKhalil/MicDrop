@@ -54,13 +54,17 @@
             -> EventLoopFuture<Channel>
         {
             let parameters = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
-            parameters.prohibitedInterfaceTypes = [.cellular]
+            // An overlay address (Tailscale) is reached through its tunnel, which may run over cellular.
+            let allowsCellular = endpoint.host.isOverlay
+            if !allowsCellular { parameters.prohibitedInterfaceTypes = [.cellular] }
             hooks.configureParameters?(parameters)
-            var prohibited = parameters.prohibitedInterfaceTypes ?? []
-            if !prohibited.contains(.cellular) {
-                prohibited.append(.cellular)
+            if !allowsCellular {
+                var prohibited = parameters.prohibitedInterfaceTypes ?? []
+                if !prohibited.contains(.cellular) {
+                    prohibited.append(.cellular)
+                }
+                parameters.prohibitedInterfaceTypes = prohibited
             }
-            parameters.prohibitedInterfaceTypes = prohibited
             guard let port = NWEndpoint.Port(rawValue: endpoint.port) else {
                 return loop.makeFailedFuture(ControlIOError(.unreachable))
             }

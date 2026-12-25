@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/maskarauder/MicDrop/internal/localnet"
 )
 
 const MaxDevices = 16
@@ -113,7 +115,7 @@ func (m *Manager) Open(host string, port int) (Invitation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ip := net.ParseIP(host)
-	if m.broken || ip == nil || ip.To4() == nil || !ip.IsPrivate() || port < 1 || port > 65535 {
+	if m.broken || !localnet.IsHostAddress(ip) || port < 1 || port > 65535 {
 		return Invitation{}, ErrState
 	}
 	var secret [32]byte

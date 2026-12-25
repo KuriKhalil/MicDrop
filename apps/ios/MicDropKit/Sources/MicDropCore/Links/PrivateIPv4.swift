@@ -3,8 +3,8 @@ import Foundation
 /// A canonical private IPv4 address (Android `LanInvitation.validateEndpoint`, `LanInvitation.kt:73-80`; Go
 /// `net.IP.IsPrivate()` + `To4()`, `internal/pairing/manager.go:115-117`).
 ///
-/// Accepted: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, written in canonical dotted
-/// decimal (no leading zeros, exactly four parts). Loopback, link-local, CGNAT and public
+/// Accepted: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, and the overlay range `100.64.0.0/10` (Tailscale),
+/// written in canonical dotted decimal (no leading zeros, exactly four parts). Loopback, link-local and public
 /// addresses are rejected.
 public struct PrivateIPv4: Hashable, Sendable, CustomStringConvertible {
     /// The four address bytes in network order (used for the IP SAN check).
@@ -15,11 +15,16 @@ public struct PrivateIPv4: Hashable, Sendable, CustomStringConvertible {
         octets.map { String($0) }.joined(separator: ".")
     }
 
+    /// `100.64.0.0/10`: reached through a VPN tunnel, over any physical network including cellular.
+    public var isOverlay: Bool {
+        octets[0] == 100 && (64...127).contains(octets[1])
+    }
+
     /// Validates `text` per -4:
     /// 1. full match `^[0-9]{1,3}(\.[0-9]{1,3}){3}$` (ASCII digits only);
     /// 2. equals its parts re-joined (rejects `192.168.001.20`);
     /// 3. each part 0…255;
-    /// 4. private range only.
+    /// 4. private or overlay range only.
     /// Throws `ConnectionLink.FormatError.endpoint`.
     public init(validating text: String) throws {
         var parts: [Int] = []
@@ -66,12 +71,13 @@ public struct PrivateIPv4: Hashable, Sendable, CustomStringConvertible {
         self.octets = octets
     }
 
-    /// `10/8`, `172.16/12`, `192.168/16` (`LanInvitation.kt:77-78`).
+    /// `10/8`, `172.16/12`, `192.168/16` (`LanInvitation.kt:77-78`), plus `100.64/10`.
     private static func isPrivate(_ parts: [Int]) -> Bool {
         guard parts.count == 4 else { return false }
         return parts[0] == 10
             || (parts[0] == 172 && (16...31).contains(parts[1]))
             || (parts[0] == 192 && parts[1] == 168)
+            || (parts[0] == 100 && (64...127).contains(parts[1]))
     }
 }
 

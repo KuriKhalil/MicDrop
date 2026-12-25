@@ -130,7 +130,8 @@ extension SessionController {
         }
         let created = try dependencies.engineFactory(
             MediaEngineConfiguration(
-                mode: mode, plan: configuration.plan, lanLocal: !isRemote,
+                mode: mode, plan: configuration.plan,
+                lanLocal: !isRemote && !configuration.link.endpoint.host.isOverlay,
                 iceServers: iceConfiguration?.servers ?? [], forceRelay: configuration.forceRelay,
                 continualGathering: continuousEnabledFlag.value, fastAccelerate: configuration.fastRecovery,
                 processing: configuration.processing, turnTLSTrust: turnTLSTrust,
