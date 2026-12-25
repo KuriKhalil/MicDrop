@@ -782,6 +782,7 @@ func (u *desktopWindow) selectPage(page int) {
 	u.phoneEditorVisibility()
 	invalidateRect.Call(u.hwnd, 0, 1)
 }
+
 const (
 	visibleTickMillis = 250
 	hiddenTickMillis  = 1000
