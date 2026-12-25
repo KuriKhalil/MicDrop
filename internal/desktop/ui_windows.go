@@ -215,7 +215,7 @@ type desktopWindow struct {
 	highContrast                        bool
 	palette                             controlPalette
 	taskbarMessage                      uint32
-	tray                                bool
+	tray, hidden                        bool
 	trayStatus                          string
 	busy, closing, destroyed, modal     bool
 	resumeHost                          atomic.Pointer[stoppedHost] // The running host that an install stopped.
@@ -285,9 +285,9 @@ func runWindow(backend Backend, directory string, background bool, className str
 	if err := windows.GetModuleHandleEx(2, nil, &instance); err != nil {
 		return err
 	}
-	icon, _, _ := loadIcon.Call(0, 32512) // Standard Windows application icon; branding placeholder.
+	icon, smallIcon := appIcons(uintptr(instance))
 	cursor, _, _ := loadCursor.Call(0, 32512)
-	wc := windowClass{Proc: desktopWndProc, Instance: uintptr(instance), Icon: icon, SmallIcon: icon, Cursor: cursor, ClassName: wide(className)}
+	wc := windowClass{Proc: desktopWndProc, Instance: uintptr(instance), Icon: icon, SmallIcon: smallIcon, Cursor: cursor, ClassName: wide(className)}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	atom, _, callErr := registerClass.Call(uintptr(unsafe.Pointer(&wc)))
 	runtime.KeepAlive(&wc)
@@ -298,7 +298,7 @@ func runWindow(backend Backend, directory string, background bool, className str
 		unregisterClass.Call(uintptr(unsafe.Pointer(wc.ClassName)), uintptr(instance))
 		runtime.KeepAlive(wc.ClassName)
 	}()
-	u := &desktopWindow{instance: uintptr(instance), icon: icon, backend: backend, controller: NewController(backend), updates: newUpdateManager(backend), settings: settings, directory: directory, controls: make(map[int]control), controlByHandle: make(map[uintptr]int), dpi: 96, jobs: make(chan uiResult, 1), closed: make(chan struct{}), labelID: 1000}
+	u := &desktopWindow{instance: uintptr(instance), icon: smallIcon, backend: backend, controller: NewController(backend), updates: newUpdateManager(backend), settings: settings, directory: directory, controls: make(map[int]control), controlByHandle: make(map[uintptr]int), dpi: 96, jobs: make(chan uiResult, 1), closed: make(chan struct{}), labelID: 1000}
 	activeWindow = u
 	defer func() { u.updates.Close(); activeWindow = nil; close(u.closed) }()
 	u.colors()
@@ -343,7 +343,7 @@ func runWindow(backend Backend, directory string, background bool, className str
 	u.trayUpdate("Stopped")
 	defer u.removeTray()
 	showWindow.Call(hwnd, 1)
-	setTimer.Call(hwnd, 1, 250, 0)
+	setTimer.Call(hwnd, 1, visibleTickMillis, 0)
 	defer killTimer.Call(hwnd, 1)
 	u.refresh()
 	u.updates.StartAutoCheck(settings.CheckUpdates, updateAutoCheckDelay)
@@ -781,6 +781,40 @@ func (u *desktopWindow) selectPage(page int) {
 	}
 	u.phoneEditorVisibility()
 	invalidateRect.Call(u.hwnd, 0, 1)
+}
+const (
+	visibleTickMillis = 250
+	hiddenTickMillis  = 1000
+)
+
+// appIcons loads the packaged icon at the title bar and notification area sizes.
+// Builds without the resource keep the standard Windows application icon.
+func appIcons(instance uintptr) (large, small uintptr) {
+	large, _, _ = loadIcon.Call(instance, 1)
+	if large == 0 {
+		large, _, _ = loadIcon.Call(0, 32512)
+		return large, large
+	}
+	width, _, _ := getSystemMetrics.Call(49)
+	height, _, _ := getSystemMetrics.Call(50)
+	small, _, _ = loadImage.Call(instance, 1, 1, width, height, 0x8000)
+	if small == 0 {
+		small = large
+	}
+	return large, small
+}
+
+// setHidden slows the refresh timer while nobody can see the window.
+func (u *desktopWindow) setHidden(hwnd uintptr, hidden bool) {
+	if u.hidden == hidden || u.destroyed {
+		return
+	}
+	u.hidden = hidden
+	interval := uintptr(visibleTickMillis)
+	if hidden {
+		interval = hiddenTickMillis
+	}
+	setTimer.Call(hwnd, 1, interval, 0)
 }
 func (u *desktopWindow) show() { showWindow.Call(u.hwnd, 9); setForeground.Call(u.hwnd) }
 func (u *desktopWindow) preferences() (Settings, error) {
@@ -1569,7 +1603,10 @@ func desktopProcedure(hwnd uintptr, message uint32, wparam, lparam uintptr) uint
 	case 0x113:
 		u.tick()
 		return 0
+	case 0x18:
+		u.setHidden(hwnd, wparam == 0)
 	case 0x5:
+		u.setHidden(hwnd, wparam == 1)
 		if wparam != 1 {
 			u.layout()
 		}

@@ -46,6 +46,8 @@ var (
 	setFocus           = user32.NewProc("SetFocus")
 	invalidateRect     = user32.NewProc("InvalidateRect")
 	loadIcon           = user32.NewProc("LoadIconW")
+	loadImage          = user32.NewProc("LoadImageW")
+	getSystemMetrics   = user32.NewProc("GetSystemMetrics")
 	loadCursor         = user32.NewProc("LoadCursorW")
 	setTimer           = user32.NewProc("SetTimer")
 	killTimer          = user32.NewProc("KillTimer")
